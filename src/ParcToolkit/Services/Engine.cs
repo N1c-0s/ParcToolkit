@@ -20,7 +20,7 @@ public static class Engine
     public static int MinutesFor(string engine) => engine switch
     {
         "Install-WindowsUpdates" => 180, "Start-OfficeRepair" => 120, "Remove-OfficeComplete" or "Repair-WindowsFiles" => 90,
-        "Install-Package" or "Uninstall-Software" => 60, "Get-WindowsUpdates" => 20, _ => 6,
+        "Install-AnyDesk" => 20, "Install-Package" or "Uninstall-Software" => 60, "Get-WindowsUpdates" => 20, _ => 6,
     };
 
     public static async Task RunAsync(string action, IReadOnlyCollection<string> computers, object args, int throttle, string psexec, IReadOnlyList<string> files, int minutes, Action<EngineLine> onLine, CancellationToken ct)

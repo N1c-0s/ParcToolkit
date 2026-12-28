@@ -144,5 +144,40 @@ try {
     Check 'PsExec en SYSTEM' @($r.Err, $r.Code) { $r.Code -eq 7 }
 } catch { Write-Host "IGNORÉ PsExec : $($_.Exception.Message)" }
 
+# AnyDesk réel : installation silencieuse, mot de passe réglé puis changé par PsExec
+$ad = Join-Path $env:TEMP 'AnyDesk.exe'; $ready = $false
+try { Invoke-WebRequest 'https://download.anydesk.com/AnyDesk.exe' -OutFile $ad -UseBasicParsing; $ready = (Get-AuthenticodeSignature $ad).Status -eq 'Valid' } catch { Write-Host "AnyDesk : $($_.Exception.Message)" }
+if ($ready) {
+    Remove-Item "$env:ProgramData\AnyDesk" -Recurse -Force
+    Add-Type -AssemblyName System.Security
+    function Protect-Text([string]$t) { [Convert]::ToBase64String([System.Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.GetBytes($t), [Text.Encoding]::ASCII.GetBytes('ParcToolkit'), 'CurrentUser')) }
+    # Valeurs seules, jamais affichées : on vérifie qu'un mot de passe est enregistré et qu'il change.
+    function Get-Marks { @(Get-ChildItem "$env:ProgramData\AnyDesk" -Filter *.conf -Recurse | Get-Content | Where-Object { $_ -match '^[\w.]*(pwd|salt)[\w.]*=.+' }) }
+    $one = 'Essai-' + [guid]::NewGuid().ToString('N').Substring(0, 12); $two = 'Essai-' + [guid]::NewGuid().ToString('N').Substring(0, 12)
+    $l = Run 'Install-AnyDesk' @{ Folder = ''; File = ''; Sha256 = ''; Secret = (Protect-Text $one) }
+    Check 'AnyDesk absent sans installateur : refus clair' $l { $l[-1] -match 'DONE\|ERREUR' }
+    $l = Run 'Install-AnyDesk' @{ Folder = '%SystemRoot%\@@DOSSIER@@'; File = 'AnyDesk.exe'; Sha256 = (Get-FileHash $ad).Hash; Secret = (Protect-Text $one) } $true @($me) '' @($ad)
+    $l | ForEach-Object { Write-Host "      info : $(([string]$_).Substring(0, [math]::Min(200, ([string]$_).Length)))" }
+    $m1 = Get-Marks
+    Write-Host "      info : réglages présents : $(($m1 | ForEach-Object { ($_ -split '=')[0] }) -join ', ')"
+    Check 'AnyDesk réel installé par WinRM, mot de passe réglé' $l { (Get-Service 'AnyDesk*').Status -eq 'Running' -and ($l -match 'Mot de passe d.accès réglé') -and $m1.Count -gt 0 -and $l[-1] -notmatch 'DONE\|ERREUR' }
+    Check 'AnyDesk : mot de passe absent des résultats et des réglages' $l { -not ($l -match $one) -and -not ($m1 -match $one) }
+    $hash = { param($t) -join ([System.Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($t)) | ForEach-Object { $_.ToString('x2') }) }
+    function Test-Password([string]$pw) {
+        $v = @(Get-Marks | ForEach-Object { ($_ -split '=', 2)[1].Trim() })
+        foreach ($s in $v) { if ($v -contains (& $hash ($pw + $s))) { return $true } }
+        return $false
+    }
+    Write-Host "      info : empreinte reconnue, exact $(Test-Password $one), avec espace $(Test-Password "$one "), avec retour $(Test-Password "$one`r")"
+    if ($px2) {
+        $l = Run 'Install-AnyDesk' @{ Folder = ''; File = ''; Sha256 = ''; Secret = (Protect-Text $two) } $true @($me) $px2
+        $l | ForEach-Object { Write-Host "      info : $(([string]$_).Substring(0, [math]::Min(200, ([string]$_).Length)))" }
+        Check 'AnyDesk : mot de passe changé par PsExec' $l { ($l -match 'Mot de passe d.accès réglé') -and [string](Get-Marks) -ne [string]$m1 }
+        Write-Host "      info : empreinte après PsExec, exact $(Test-Password $two)"
+    }
+    Check 'AnyDesk : rien ne reste dans Windows' @() { -not (Get-ChildItem $env:SystemRoot -Filter 'ParcToolkit-*') }
+    & "${env:ProgramFiles(x86)}\AnyDesk\AnyDesk.exe" --silent --remove
+} else { Write-Host 'IGNORÉ AnyDesk réel : téléchargement impossible' }
+
 if ($script:failed) { Write-Host "$script:failed échec(s)"; exit 1 }
 exit 0

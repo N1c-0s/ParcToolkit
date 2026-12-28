@@ -21,6 +21,13 @@ function Write-Line([string]$Computer, [string]$Kind, [string]$Text) {
 try {
     $req = ConvertFrom-Json -InputObject ([System.IO.File]::ReadAllText($RequestFile, $utf8))
     Remove-Item -LiteralPath $RequestFile -Force -ErrorAction SilentlyContinue
+    # Un secret arrive chiffré pour le compte Windows qui l'a saisi : il n'est jamais en clair sur ce disque.
+    if ($req.Args.Secret) {
+        Add-Type -AssemblyName System.Security
+        $plain = [System.Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String($req.Args.Secret), [System.Text.Encoding]::ASCII.GetBytes('ParcToolkit'), 'CurrentUser')
+        $req.Args.Secret = ''
+        $req.Args | Add-Member -NotePropertyName Password -NotePropertyValue $utf8.GetString($plain) -Force
+    }
     $core = [System.IO.File]::ReadAllText((Join-Path $here 'Parc.Core.ps1'), $utf8)
     $local = [System.IO.File]::ReadAllText((Join-Path $here 'Parc.Local.ps1'), $utf8)
     # Actions du moteur d'OfficeToolkit

@@ -88,6 +88,44 @@ function Get-AnyDesk {
         Version = [string](Get-Try { if ($exe) { (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion.Trim() } }) }
 }
 
+function Get-AnyDeskService {
+    Get-CimInstance Win32_Service | Where-Object { $_.Name -like 'AnyDesk*' -and $_.PathName -match '^"?(.+?\.exe)' } | Select-Object -First 1
+}
+
+function Install-AnyDesk($A) {
+    $svc = Get-AnyDeskService
+    if ($svc) { 'INFO|AnyDesk est déjà installé sur ce poste : il n''est pas réinstallé.' }
+    elseif (-not $A.File) { 'ERREUR|AnyDesk n''est pas installé sur ce poste : choisissez un installateur.'; return }
+    else {
+        $options = if ($A.File -match '\.msi$') { '' } else { "--install `"${env:ProgramFiles(x86)}\AnyDesk`" --start-with-win --silent --create-shortcuts" }
+        $out = @(Install-Package ([pscustomobject]@{ Folder = $A.Folder; File = $A.File; Sha256 = $A.Sha256; Arguments = $options }))
+        $out | Where-Object { $_ -notlike 'OK|*' }
+        # L'installateur peut rendre la main avant que le service existe.
+        for ($i = 0; $i -lt 30 -and -not ($svc = Get-AnyDeskService); $i++) { Start-Sleep -Seconds 2 }
+        if (-not $svc) { 'ERREUR|AnyDesk ne s''est pas installé. L''antivirus l''a peut-être bloqué : voyez la console ESET.'; return }
+        'OK|AnyDesk est installé.'
+    }
+    if ($svc.State -ne 'Running') { Start-Service -Name $svc.Name -ErrorAction SilentlyContinue }
+    $exe = [regex]::Match($svc.PathName, '^"?(.+?\.exe)').Groups[1].Value
+    # L'identifiant est attribué par AnyDesk à la première connexion à Internet.
+    for ($i = 0; $i -lt 20; $i++) { $info = Get-AnyDesk; if ($info.Id) { break }; Start-Sleep -Seconds 2 }
+
+    if ($A.Password) {
+        # Par l'entrée standard : un mot de passe en ligne de commande serait visible dans la liste des processus.
+        $psi = New-Object System.Diagnostics.ProcessStartInfo $exe, '--set-password'
+        $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.RedirectStandardInput = $true
+        $p = [System.Diagnostics.Process]::Start($psi)
+        $bytes = [System.Text.Encoding]::ASCII.GetBytes([string]$A.Password + "`r`n")
+        $p.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
+        $p.StandardInput.BaseStream.Close()
+        if (-not $p.WaitForExit(60000)) { try { $p.Kill() } catch { }; 'ERREUR|AnyDesk n''a pas répondu : mot de passe non réglé.' }
+        elseif ($p.ExitCode -ne 0) { "ERREUR|AnyDesk a refusé le mot de passe (code $($p.ExitCode))." }
+        else { 'OK|Mot de passe d''accès réglé.' }
+    }
+    if ($info.Id) { "OK|Identifiant AnyDesk : $($info.Id)" } else { 'ATTENTION|Pas encore d''identifiant : le poste doit joindre Internet. Utilisez « Lire l''identifiant » dans une minute.' }
+    if ($info) { ConvertTo-Line ([pscustomobject]@{ Kind = 'anydesk'; AnyDesk = $info }) }
+}
+
 function Get-Inventory($A) {
     'INFO|Lecture de l''inventaire...'
     $cs = Get-CimInstance Win32_ComputerSystem
@@ -432,7 +470,7 @@ function Stop-PosteRestart($A) {
     if ($LASTEXITCODE -eq 0) { 'OK|Redémarrage annulé.' } elseif ($LASTEXITCODE -eq 1116) { 'ATTENTION|Aucun redémarrage n''était prévu.' } else { "ERREUR|$out" }
 }
 
-$ParcActions = @('Get-Inventory', 'Get-Health', 'Set-RemoteDesktop', 'Get-ServiceList', 'Get-ProcessList', 'Set-ServiceState', 'Stop-OneProcess', 'Show-RecentErrors',
+$ParcActions = @('Install-AnyDesk', 'Get-Inventory', 'Get-Health', 'Set-RemoteDesktop', 'Get-ServiceList', 'Get-ProcessList', 'Set-ServiceState', 'Stop-OneProcess', 'Show-RecentErrors',
     'Clear-TempFiles', 'Clear-DnsCache', 'Update-GroupPolicy', 'Clear-PrintQueue', 'Repair-WindowsFiles', 'Send-UserMessage', 'Restart-Poste', 'Stop-PosteRestart',
     'Install-Package', 'Uninstall-Software', 'Invoke-CustomScript', 'Get-WindowsUpdates', 'Install-WindowsUpdates')
 

@@ -170,7 +170,7 @@ public sealed class DeployDialog : Window
         return ("", "Type non reconnu : cherchez « silent install » avec le nom du logiciel. Options fréquentes : /S, /silent, /quiet.");
     }
 
-    static async System.Threading.Tasks.Task<string> SignatureAsync(string file)
+    internal static async System.Threading.Tasks.Task<string> SignatureAsync(string file)
     {
         var psi = new System.Diagnostics.ProcessStartInfo(Engine.PowerShellExe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, StandardOutputEncoding = System.Text.Encoding.UTF8 };
         foreach (var a in new[] { "-NoProfile", "-NonInteractive", "-Command", $"[Console]::OutputEncoding=[Text.Encoding]::UTF8; $s = Get-AuthenticodeSignature -LiteralPath '{file.Replace("'", "''")}'; \"$($s.Status)|$($s.SignerCertificate.Subject)\"" }) psi.ArgumentList.Add(a);

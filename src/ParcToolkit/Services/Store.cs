@@ -22,6 +22,9 @@ public sealed class AppSettings
     public string SearchBase { get; set; } = "";
     public string NmapPath { get; set; } = "";
     public string AnyDeskPath { get; set; } = "";
+    /// <summary>Installateur AnyDesk à déployer, et mot de passe d'accès chiffré (DPAPI) si vous choisissez de le retenir.</summary>
+    public string AnyDeskInstaller { get; set; } = "";
+    public string AnyDeskSecret { get; set; } = "";
     /// <summary>Community SNMP des imprimantes, chiffrée ; vide = « public ».</summary>
     public string PrinterCommunity { get; set; } = "";
     public DateTime? MorningRead { get; set; }

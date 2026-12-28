@@ -124,17 +124,24 @@ function Invoke-CoreByPsExec([string]$Computer, [string]$PsExec, [string]$Core, 
     try {
         $utf8 = New-Object System.Text.UTF8Encoding $false
         [System.IO.File]::WriteAllText("$dir\code.txt", $Core, $utf8)
-        [System.IO.File]::WriteAllText("$dir\args.txt", $ArgsJson, $utf8)
+        # Les paramètres peuvent contenir un mot de passe et le partage de fichiers n'est pas forcément chiffré :
+        # le fichier l'est donc, avec une clé à usage unique transmise par le canal chiffré de PsExec.
+        $aes = [System.Security.Cryptography.Aes]::Create()
+        $plain = $utf8.GetBytes($ArgsJson)
+        [System.IO.File]::WriteAllBytes("$dir\args.bin", $aes.CreateEncryptor().TransformFinalBlock($plain, 0, $plain.Length))
         $script = @'
 $d = Join-Path $env:SystemRoot '__NAME__'
 $u = New-Object System.Text.UTF8Encoding $false
 $w = New-Object System.IO.StreamWriter "$d\out.txt", $false, $u
 try {
     . ([scriptblock]::Create([System.IO.File]::ReadAllText("$d\code.txt", $u)))
-    Invoke-ParcAction -Computer $env:COMPUTERNAME -Action '__ACTION__' -ArgsJson ([System.IO.File]::ReadAllText("$d\args.txt", $u)) | ForEach-Object { $w.WriteLine([string](([string]$_) -replace '[\r\n]+', ' ')) }
+    $c = [System.IO.File]::ReadAllBytes("$d\args.bin"); Remove-Item -LiteralPath "$d\args.bin" -Force
+    $aes = [System.Security.Cryptography.Aes]::Create()
+    $json = $u.GetString($aes.CreateDecryptor([Convert]::FromBase64String('__KEY__'), [Convert]::FromBase64String('__IV__')).TransformFinalBlock($c, 0, $c.Length))
+    Invoke-ParcAction -Computer $env:COMPUTERNAME -Action '__ACTION__' -ArgsJson $json | ForEach-Object { $w.WriteLine([string](([string]$_) -replace '[\r\n]+', ' ')) }
 } finally { $w.Close() }
 '@
-        $script = $script.Replace('__NAME__', $name).Replace('__ACTION__', ($Action -replace '[^A-Za-z0-9-]', ''))
+        $script = $script.Replace('__NAME__', $name).Replace('__ACTION__', ($Action -replace '[^A-Za-z0-9-]', '')).Replace('__KEY__', [Convert]::ToBase64String($aes.Key)).Replace('__IV__', [Convert]::ToBase64String($aes.IV))
         $r = Invoke-PsExec $Computer $PsExec $script $Minutes
         if (Test-Path -LiteralPath "$dir\out.txt") { [System.IO.File]::ReadAllLines("$dir\out.txt", $utf8) }
         else { "ERREUR|PsExec a terminé avec le code $($r.Code), sans résultat. $($r.Err)" }

@@ -89,6 +89,7 @@ public sealed class FichePage : UserControl
         files = Ui.Button("Fichiers ▾", async () => await ShowFilesAsync(p, files!));
         actions.Children.Add(files);
         if (p.AnyDesk?.Id.Length > 0) actions.Children.Add(Ui.Button("AnyDesk", () => _main.OpenAnyDesk(p)));
+        if (p.AnyDesk is null or { Portable: true }) actions.Children.Add(Ui.Button("Installer AnyDesk", async () => await _main.InstallAnyDeskAsync(new[] { p })));
         actions.Children.Add(Ui.Button("Gestion de l'ordinateur", () => Launch("mmc.exe", "compmgmt.msc", "/computer=" + p.Name)));
 
         var top = Ui.Stack(8, Ui.H1(p.Name), badges, actions);
@@ -272,6 +273,7 @@ public sealed class FichePage : UserControl
         var adb = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
         if (p.AnyDesk?.Id.Length > 0) adb.Children.Add(Ui.Button("Se connecter", () => _main.OpenAnyDesk(p), "Primary"));
         adb.Children.Add(Ui.Button("Lire l'identifiant", async () => await _main.ReadAnyDeskAsync(one)));
+        adb.Children.Add(Ui.Button(p.AnyDesk is null or { Portable: true } ? "Installer AnyDesk" : "Régler le mot de passe", async () => await _main.InstallAnyDeskAsync(one)));
         ad.Children.Add(adb);
         if (i == null) wrap.Children.Add(Ui.Card(Ui.Stack(8, Ui.H2("Pas encore d'inventaire"), Ui.Body(p.State == "Prêt" || p.State == "Non testé" ? "Cliquez sur « Actualiser » pour le lire." : "Il faut d'abord que le poste réponde par WinRM.")), margin: new Thickness(0, 0, 12, 12)));
         else

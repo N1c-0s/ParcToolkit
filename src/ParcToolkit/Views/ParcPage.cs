@@ -78,6 +78,7 @@ public sealed class ParcPage : UserControl
                 Ui.Button("Maintenance…", () => main.ShowPage("Maintenance")),
                 Ui.Button("Envoyer des fichiers", async () => await main.SendFilesAsync(main.Checked)),
                 Ui.Button("Lire les ID AnyDesk", async () => { if (main.Checked.Count == 0) MessageBox.Show(main, "Cochez au moins un poste.", "Parc Toolkit"); else await main.ReadAnyDeskAsync(main.Checked); }),
+                Ui.Button("Installer AnyDesk", async () => await main.InstallAnyDeskAsync(main.Checked)),
                 Ui.Button("Activer WinRM (PsExec)", async () => await main.WinRmAsync(main.Checked, true)),
                 Ui.Button("Désactiver WinRM", async () => await main.WinRmAsync(main.Checked, false)) } },
             _count);

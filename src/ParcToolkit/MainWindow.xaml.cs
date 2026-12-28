@@ -341,6 +341,19 @@ public partial class MainWindow : Window
             await RunAsync("Inventaire", "Get-Inventory", names, new { }, false);
     }
 
+    /// <summary>Installe AnyDesk s'il manque, et règle le mot de passe d'accès sans accord de l'utilisateur.</summary>
+    public async Task InstallAnyDeskAsync(IReadOnlyList<Poste> l)
+    {
+        if (l.Count == 0) { MessageBox.Show(this, "Cochez au moins un poste.", "Parc Toolkit"); return; }
+        if (AnyDeskDialog.Ask(this, l) is not { } o) return;
+        var names = (o.FirstOnly ? l.Take(1) : l).Select(p => p.Name).ToList();
+        string file = "", hash = "";
+        if (o.File.Length > 0)
+            try { file = Path.GetFileName(o.File); using var s = File.OpenRead(o.File); hash = Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(s)); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { AddLog(LogLevel.Erreur, ex.Message); return; }
+        await RunAsync(file.Length > 0 ? "Installer AnyDesk" : "Mot de passe AnyDesk", "Install-AnyDesk", names, new { Folder = @"%SystemRoot%\@@DOSSIER@@", File = file, Sha256 = hash, o.Secret }, true, 4, file.Length > 0 ? new[] { o.File } : null);
+    }
+
     public async Task UninstallAsync(string software, string version, IReadOnlyList<string> postes)
     {
         var extra = InputDialog.Ask(this, "Désinstaller " + software, "Options silencieuses, seulement si le programme en a besoin (souvent /S ou /VERYSILENT). Sinon, laissez vide.", "");
@@ -445,6 +458,7 @@ public partial class MainWindow : Window
                 poste.Tested = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
             }
             else if (kind == "rdp") { if (poste.Inventory != null) poste.Inventory.RemoteDesktop = j.GetProperty("RemoteDesktop").Deserialize<RemoteDesktopInfo>(); poste.RdpOpen = null; }
+            else if (kind == "anydesk") { poste.AnyDesk = j.GetProperty("AnyDesk").Deserialize<AnyDeskInfo>(); if (poste.Inventory != null) poste.Inventory.AnyDesk = poste.AnyDesk; }
             else if (kind == "health" && poste.Inventory is { } inv && j.Deserialize<Inventory>() is { } h)
             {
                 (inv.LastBoot, inv.RebootPending, inv.User, inv.Disks, inv.PhysicalDisks, inv.Antivirus) = (h.LastBoot, h.RebootPending, h.User, h.Disks, h.PhysicalDisks, h.Antivirus);
@@ -541,6 +555,7 @@ public partial class MainWindow : Window
         ((FichePage)_pages["Fiche"]).ShowTab(0);
         ShowPage("Logiciels"); await Shot("18-logiciels");
         ShowPage("Scripts"); await Shot("19-scripts");
+        AnyDeskDialog.Preview(this, Store.Postes.Take(1).ToList(), Path.Combine(dir, "21-anydesk.png"));
         ShowPage("Rapport"); await Shot("20-rapport");
         File.WriteAllText(Path.Combine(dir, "rapport.html"), ReportBuilder.Build(Store, new ReportOptions()));
         OpenDevice(Store.Network.Devices.First(d => d.Type == "Téléphone IP")); await Shot("04-fiche-telephone");
