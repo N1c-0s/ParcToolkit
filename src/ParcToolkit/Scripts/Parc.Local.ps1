@@ -134,7 +134,7 @@ try {
     Invoke-ParcAction -Computer $env:COMPUTERNAME -Action '__ACTION__' -ArgsJson ([System.IO.File]::ReadAllText("$d\args.txt", $u)) | ForEach-Object { $w.WriteLine([string](([string]$_) -replace '[\r\n]+', ' ')) }
 } finally { $w.Close() }
 '@
-        $script = $script.Replace('__NAME__', $name).Replace('__ACTION__', ($Action -replace '[^A-Za-z-]', ''))
+        $script = $script.Replace('__NAME__', $name).Replace('__ACTION__', ($Action -replace '[^A-Za-z0-9-]', ''))
         $r = Invoke-PsExec $Computer $PsExec $script $Minutes
         if (Test-Path -LiteralPath "$dir\out.txt") { [System.IO.File]::ReadAllLines("$dir\out.txt", $utf8) }
         else { "ERREUR|PsExec a terminé avec le code $($r.Code), sans résultat. $($r.Err)" }
