@@ -196,15 +196,15 @@ namespace ParcToolkit.Network
                 d.Open("tcp", 10554) || d.Open("tcp", 37777) || d.Open("tcp", 34567) || d.Open("udp", 3702))
                 return "Caméra IP";
 
-            if (Has(v, WifiVendors) || Regex.IsMatch(v + " " + prod, @"\b(uap|u6|u7|unifi ap|fortiap|fap-?\w*|aironet|air-\w+|access point|wi-?fi|instant ap|ap\d{3,4}\w*)\b"))
-                return "Borne Wi-Fi";
-
             if (Has(v, PhoneVendors) || sip || d.Open("tcp", 2000) || (v.Contains("cisco") && prod.Contains("sip")))
                 return "Téléphone IP";
 
             if (Has(v, PrinterVendors) || d.Open("tcp", 9100) || d.Open("tcp", 631) || d.Open("tcp", 515) ||
                 prod.Contains("printer") || prod.Contains("jetdirect") || prod.Contains("laserjet"))
                 return "Imprimante";
+
+            if (Has(v, WifiVendors) || Regex.IsMatch(v + " " + prod, @"\b(uap|u6|u7|unifi ap|fortiap|fap-?\w*|aironet|air-\w+|access point|wi-?fi|instant ap|ap\d{3,4}\w*)\b"))
+                return "Borne Wi-Fi";
 
             if (d.Open("tcp", 88) && d.Open("tcp", 389)) return "Contrôleur de domaine";
 

@@ -169,7 +169,7 @@ function Set-WinRmState($Computer, $A, [string]$Mode) {
     }
     if ($Mode -eq 'Disable') { 'OK|WinRM désactivé.'; 'JSON|{"Kind":"test","State":"WinRM fermé","Ip":"","User":"","Rdp":false}'; return }
     try { $null = Test-WSMan -ComputerName $Computer -ErrorAction Stop }
-    catch { 'ERREUR|Commande passée, mais le poste ne répond pas par WinRM depuis ici. Vérifiez les adresses d''administration dans Réglages et le pare-feu.'; return }
+    catch { 'ERREUR|WinRM est bien activé sur le poste, mais le port 5985 reste bloqué. Avec ESET Endpoint Security : règle entrante TCP 5985 depuis ce PC. Sinon, vérifiez les adresses dans Réglages. En attendant, les actions peuvent passer par PsExec.'; return }
     'OK|WinRM actif et vérifié.'
     Test-Poste $Computer $A
 }

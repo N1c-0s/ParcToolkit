@@ -94,6 +94,18 @@ Check("type choisi à la main gardé, https retenu", n2.Devices[1] is { Type: "I
 Check("nouvel appareil signalé", n2.Devices[1].IsNew);
 Check("recherche MAC toutes écritures", MacAddress.Contains("02:00:5E:00:00:90", "0200.5e00.0090") && MacAddress.Contains("02:00:5E:00:00:90", "5e-00-00") && !MacAddress.Contains("19:21:68:10:00:00", "192.168.10"));
 var lib = new List<NmapScript> { new() { Name = "smb-brute", Categories = { "intrusive", "brute" } }, new() { Name = "http-title", Categories = { "safe" } } };
+{
+    var m = new NetworkData();
+    NmapHost H(params (string P, string S)[] ports) { var h = new NmapHost { Ip = "192.0.2.80", Mac = "02:00:5E:00:00:80" }; foreach (var (p, s) in ports) { var x = p.Split('/'); h.Ports[p] = new NmapPort { Proto = x[0], Port = x[1], State = "open", Service = s }; } return h; }
+    m.Merge(new[] { H(("udp/5060", "sip")) });
+    var second = new[] { H(("tcp/80", "http")) };
+    m.Merge(second);
+    Check("scan ciblé : téléphone reste un téléphone, ports cumulés", m.Devices[0] is { Type: "Téléphone IP", Ports: "80 http, U:5060 sip" }, m.Devices[0].Type + " / " + m.Devices[0].Ports);
+    Check("résumé par type", m.Summary(second) == "1 Téléphone IP", m.Summary(second));
+    Check("journal nmap sans empreintes", !NmapRunner.Useful("|     X-Frame-Options: SAMEORIGIN") && !NmapRunner.Useful("80/tcp    open  http?") && NmapRunner.Useful("Nmap scan report for 192.0.2.1"));
+    var pr = new NmapHost { Vendor = "Brother industries" }; pr.HostScripts.Add("http-title: Brother MFC Wi-Fi Direct");
+    Check("imprimante Wi-Fi non prise pour une borne", Classifier.Classify(pr) == "Imprimante", Classifier.Classify(pr));
+}
 string TypeOf(string vendor, string host = "") => Classifier.Classify(new NmapHost { Vendor = vendor, Hostname = host });
 Check("bornes Wi-Fi reconnues", TypeOf("Ruckus Wireless") == "Borne Wi-Fi" && TypeOf("Fortinet", "FAP-231F") == "Borne Wi-Fi" && TypeOf("Fortinet", "FGT60F") == "Équipement réseau" && TypeOf("Yealink", "tel-204") == "Téléphone IP", TypeOf("Fortinet", "FAP-231F"));
 

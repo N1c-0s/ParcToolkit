@@ -87,6 +87,9 @@ internal static class NmapRunner
         return risky.Distinct().ToList();
     }
 
+    /// <summary>Lignes utiles au journal : sans les empreintes et sorties de scripts, gardées dans la fiche de chaque appareil.</summary>
+    public static bool Useful(string line) => !Regex.IsMatch(line, @"^\s*(\||SF[:-]|Not shown|Some closed|PORT\s|Host is up|MAC Address|Service Info|=+NEXT|\d+ services? unrecognized|\d+/(tcp|udp))");
+
     /// <summary>Lance nmap et lit son résultat. L'arrêt garde les appareils déjà trouvés.</summary>
     public static async Task<(List<NmapHost> Hosts, string Broadcast, int Code)> RunAsync(string nmap, string args, Action<string> output, Action<string> progress, CancellationToken ct)
     {

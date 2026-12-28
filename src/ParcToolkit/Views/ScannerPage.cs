@@ -163,14 +163,14 @@ public sealed class ScannerPage : UserControl
         {
             _main.AddLog(LogLevel.Info, "nmap " + args);
             var lines = 0;
-            var (hosts, broadcast, code) = await NmapRunner.RunAsync(nmap, args, l => { if (l.StartsWith('!') || ++lines <= 40) _main.AddLog(l.StartsWith('!') ? LogLevel.Attention : LogLevel.Info, l); }, progress.Report, ct);
+            var (hosts, broadcast, code) = await NmapRunner.RunAsync(nmap, args, l => { if (l.StartsWith('!') || (NmapRunner.Useful(l) && ++lines <= 300)) _main.AddLog(l.StartsWith('!') ? LogLevel.Attention : LogLevel.Info, l); }, progress.Report, ct);
             var n = _main.Store.Network.Merge(hosts);
             foreach (var l in broadcast.Split('\n').Where(l => l.Trim().Length > 0).Take(60)) _main.AddLog(LogLevel.Info, l.TrimEnd());
             var dhcp = hosts.Count(h => h.DhcpServer);
             if (args.Contains("dhcp-discover") && dhcp > 1) return ("ATTENTION", $"{dhcp} serveurs DHCP ont répondu : vérifiez qu'aucun n'est non autorisé (box, routeur Wi-Fi…).");
             if (code != 0 && !ct.IsCancellationRequested) return ("ERREUR", $"nmap a terminé avec le code {code}. Causes fréquentes : option refusée sans droits administrateur, Npcap absent, commande mal écrite.");
             var fresh = _main.Store.Network.Devices.Count(d => d.IsNew);
-            return ("OK", $"{n} appareil(s) trouvé(s)" + (_main.Store.Network.Reference != null && fresh > 0 ? $", {fresh} nouveau(x) depuis la référence." : "."));
+            return ("OK", $"{n} appareil(s) : {_main.Store.Network.Summary(hosts)}" + (_main.Store.Network.Reference != null && fresh > 0 ? $", {fresh} nouveau(x) depuis la référence." : "."));
         });
     }
 

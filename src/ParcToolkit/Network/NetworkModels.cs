@@ -163,16 +163,35 @@ public sealed class NetworkData
             var type = Classifier.Classify(h);
             if (h.Ports.Count > 0 || h.HostScripts.Count > 0)
             {
-                if (h.Ports.Count > 0) d.Ports = h.OpenPortsText;
+                if (h.OpenPorts.Any()) d.Ports = MergePorts(d.Ports, h.OpenPortsText);
                 var lines = h.OpenPorts.SelectMany(p => new[] { $"{p.Key} : {p.Describe()}" }.Concat(p.Scripts.Select(s => "    " + s))).Concat(h.HostScripts);
                 var text = string.Join("\n", lines);
                 d.Details = text.Length > 8000 ? text[..8000] + "…" : text;
-                if (!d.TypeFixed && d.Printer == null) d.Type = type;
+                if (!d.TypeFixed && d.Printer == null && (d.Type.Length == 0 || Vague.Contains(d.Type) || !Vague.Contains(type))) d.Type = type;
             }
             else if (d.Type.Length == 0 || d.Type == "Inconnu") d.Type = type;
         }
         Refresh();
         return n;
+    }
+
+    /// <summary>Types trop généraux pour remplacer un type précis : un scan ciblé ne regarde que quelques ports.</summary>
+    static readonly string[] Vague = { "Inconnu", "Appareil web", "Linux / Unix", "Équipement réseau" };
+
+    /// <summary>Ajoute les ports du nouveau scan à ceux déjà connus.</summary>
+    static string MergePorts(string old, string fresh)
+    {
+        static string Key(string p) => p.Split(' ')[0];
+        var l = fresh.Split(", ", StringSplitOptions.RemoveEmptyEntries).ToList();
+        l.AddRange(old.Split(", ", StringSplitOptions.RemoveEmptyEntries).Where(o => l.All(n => Key(n) != Key(o))));
+        return string.Join(", ", l);
+    }
+
+    /// <summary>« 6 Téléphone IP, 3 Imprimante… » pour ce qu'un scan vient de voir.</summary>
+    internal string Summary(IEnumerable<NmapHost> hosts)
+    {
+        var ips = hosts.Select(h => h.Ip).ToHashSet();
+        return string.Join(", ", Devices.Where(d => ips.Contains(d.Ip)).GroupBy(d => d.Type.Length > 0 ? d.Type : "Inconnu").OrderByDescending(g => g.Count()).Select(g => $"{g.Count()} {g.Key}"));
     }
 
     /// <summary>Remplace les ports des switchs relevés, garde ceux des autres.</summary>
