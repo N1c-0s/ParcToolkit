@@ -137,7 +137,20 @@ foreach ($way in $ways) {
 }
 $j = Json $l; Write-Host "      info : rôles $($j.Roles -join ', ') ; services arrêtés : $($j.StoppedServices -join ', ') ; sauvegarde $($j.WindowsBackup) $($j.BackupTools -join ', ')"
 Unregister-ScheduledTask -TaskName 'PTK*' -Confirm:$false -ErrorAction SilentlyContinue; Get-ScheduledTask 'PTK*' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false
-# Hyper-V absent de cette machine : commandes simulées
+# Hyper-V réel, s'il est actif ici : une VM jamais démarrée, avec un point de contrôle
+if (Get-Command New-VM -ErrorAction SilentlyContinue) {
+    try {
+        $vhd = Join-Path $env:TEMP 'ptk-essai.vhdx'
+        [void](New-VM -Name 'PTK-ESSAI' -MemoryStartupBytes 512MB -NewVHDPath $vhd -NewVHDSizeBytes 1GB -ErrorAction Stop)
+        Checkpoint-VM -Name 'PTK-ESSAI' -SnapshotName 'avant' -ErrorAction Stop
+        foreach ($way in $ways) {
+            $l = Run 'Get-ServerStatus' @{} $way[1] @($me) $way[2]
+            Check "$($way[0]) VM Hyper-V réelle et son point de contrôle" $l { $v = (Json $l).Vms | Where-Object Name -eq 'PTK-ESSAI'; $v.State -eq 'Off' -and $v.Checkpoints -eq 1 -and $v.OldestCheckpoint -and -not (Json $l).VmError }
+        }
+        Remove-VM -Name 'PTK-ESSAI' -Force
+    } catch { Write-Host "IGNORÉ Hyper-V réel : $($_.Exception.Message)" }
+}
+# Hyper-V : valeurs simulées (VM en marche, plusieurs points de contrôle)
 $vmTest = & {
     . ([scriptblock]::Create([System.IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\src\ParcToolkit\Scripts\Parc.Core.ps1'))))
     function Get-VM { [pscustomobject]@{ Name = 'VM-A'; State = 'Running'; MemoryAssigned = 8GB; Uptime = [timespan]::FromDays(20.5) }; [pscustomobject]@{ Name = 'VM-B'; State = 'Off'; MemoryAssigned = 0; Uptime = [timespan]::Zero } }
