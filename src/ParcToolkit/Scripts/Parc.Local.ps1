@@ -131,7 +131,7 @@ $u = New-Object System.Text.UTF8Encoding $false
 $w = New-Object System.IO.StreamWriter "$d\out.txt", $false, $u
 try {
     . ([scriptblock]::Create([System.IO.File]::ReadAllText("$d\code.txt", $u)))
-    Invoke-ParcAction -Computer $env:COMPUTERNAME -Action '__ACTION__' -ArgsJson ([System.IO.File]::ReadAllText("$d\args.txt", $u)) | ForEach-Object { $w.WriteLine(([string]$_) -replace '[\r\n]+', ' ') }
+    Invoke-ParcAction -Computer $env:COMPUTERNAME -Action '__ACTION__' -ArgsJson ([System.IO.File]::ReadAllText("$d\args.txt", $u)) | ForEach-Object { $w.WriteLine([string](([string]$_) -replace '[\r\n]+', ' ')) }
 } finally { $w.Close() }
 '@
         $script = $script.Replace('__NAME__', $name).Replace('__ACTION__', ($Action -replace '[^A-Za-z-]', ''))
