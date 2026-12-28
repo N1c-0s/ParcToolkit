@@ -54,7 +54,7 @@ public static class ReportBuilder
             Kpi("postes inventoriés", inv.Count);
             Kpi("avec un point à voir", inv.Count(p => p.DailyAlerts.Count > 0));
             Kpi("redémarrage en attente", inv.Count(p => p.Inventory!.RebootPending));
-            Kpi("mises à jour Windows à faire", all.Count(p => p.PendingUpdates > 0));
+            Kpi("postes avec des mises à jour Windows à faire", all.Count(p => p.PendingUpdates > 0));
             Kpi("imprimantes", s.Network.Devices.Count(d => d.IsPrinter));
             Kpi("autres appareils réseau", s.Network.Devices.Count(d => !d.IsPrinter && d.Type != "Windows"));
             b.Append("</div><h2>Systèmes</h2>");

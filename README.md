@@ -16,7 +16,7 @@ Application Windows pour gérer un parc de postes du domaine par WinRM, sans age
 
 L'exécutable n'est pas signé : SmartScreen peut demander « Informations complémentaires » > « Exécuter quand même ».
 
-## Ce que fait la version 0.4
+## Ce que fait la version 0.5
 
 | Page | Contenu |
 |---|---|
@@ -29,6 +29,11 @@ L'exécutable n'est pas signé : SmartScreen peut demander « Informations compl
 | Téléphones IP, Caméras, Bornes Wi-Fi | Une page par famille : recherche adaptée, page d'administration en un clic, port de switch, qui répond |
 | Switchs | Ports, VLAN, PoE, appareil branché, ports libres depuis N jours, en SNMP v2c ou v3 lecture seule ; commandes Cisco prêtes à coller |
 | Maintenance | Erreurs 24 h, fichiers temporaires, spouleur, DISM + SFC, DNS, GPO, message, redémarrage |
+| Fiche, onglet Office | Moteur d'OfficeToolkit : diagnostic, réinitialisation d'Outlook, identifiants Microsoft 365, licences, caches Teams et Office, réglages Voltn et WebDAV, réparation, mise à jour, désinstallation complète avec simulation, restauration. Pour l'utilisateur connecté ou un autre. La plupart existent aussi dans Maintenance, sur plusieurs postes |
+| Logiciels | Quel poste a quel logiciel et quelle version, ou qui ne l'a pas ; installer un MSI ou un EXE ; désinstaller |
+| Scripts | Vos scripts PowerShell, lancés sur les postes cochés |
+| Windows Update | Chercher et installer, depuis la fiche ou sur plusieurs postes. Ni nouvelle version de Windows, ni redémarrage automatique |
+| Rapport | Page HTML à imprimer, avec ou sans les noms d'utilisateurs |
 | Journal | Chaque action, poste par poste, avec le technicien ; export CSV |
 
 ### États d'un poste
@@ -48,9 +53,11 @@ L'exécutable n'est pas signé : SmartScreen peut demander « Informations compl
 ## Sécurité
 
 - Authentification Kerberos avec le compte qui lance l'application. Aucun mot de passe Windows demandé ni enregistré. Les secrets SNMP sont chiffrés avec le compte Windows qui les saisit (DPAPI).
-- PsExec sert seulement à activer ou désactiver WinRM. Il est téléchargé chez Microsoft après accord, et sa signature est contrôlée avant chaque usage.
+- PsExec sert à activer ou désactiver WinRM, et de secours quand WinRM est fermé. Il est téléchargé chez Microsoft après accord, et sa signature est contrôlée avant chaque usage.
 - WinRM activé par l'application n'accepte que les adresses d'administration (pare-feu du poste).
 - Toute action qui modifie un poste montre son effet et la liste des postes, et propose un essai sur un seul poste.
+- Installateurs : signature affichée, empreinte SHA-256 vérifiée sur chaque poste avant le lancement.
+- Corrections Office : sauvegardées dans `%ProgramFiles%\ParcToolkit\Office`, réservé aux administrateurs. Réparation en ligne et désinstallation complète : un poste à la fois.
 - Redémarrage sur plus de 5 postes : il faut retaper leur nombre.
 
 Fiches, réglages et journal : `%APPDATA%\ParcToolkit`. Les fiches contiennent des noms d'utilisateurs et l'inventaire du parc.
@@ -69,14 +76,10 @@ Configuration ordinateur > Stratégies :
 
 - `src/ParcToolkit` : WPF .NET 8.
 - `Scripts/Runner.ps1` : exécution en parallèle, locale ou WinRM. `Parc.Core.ps1` : actions sur les postes. `Parc.Local.ps1` : annuaire, tests, PsExec.
+- `Scripts/Office.Core.ps1` et `Office.Remove.ps1` : copies sans modification d'OfficeToolkit ; `Office.Adapter.ps1` les adapte à l'usage à distance.
 - `tests/Test-Engine.ps1` : essai réel du moteur, lancé à chaque compilation. **Il programme puis annule un redémarrage et change le pare-feu WinRM : à lancer sur une machine de test seulement.**
 
 - `src/ParcToolkit/Network` : SNMP, lecture des switchs et nmap, repris de ScanTool.
 - `tests/Network` : switch **simulé** rejoué en SNMP. Avec un relevé réel : `dotnet run --project tests/Network -- releve-switch.txt`. **La lecture des switchs n'a pas encore été essayée sur du vrai matériel.**
 
 Créer une release : Actions > Build > Run workflow, saisir la version.
-
-## Suite
-
-- **V2** : actions d'Office Toolkit sur un ou plusieurs postes.
-- **V3** : scripts personnels, installation de logiciels, Windows Update, rapports.
