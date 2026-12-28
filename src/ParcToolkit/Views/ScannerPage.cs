@@ -53,7 +53,7 @@ public sealed class ScannerPage : UserControl
         main.NetworkChanged += Fill;
 
         foreach (var c in new[] {
-            Ui.Column("", nameof(NetDevice.NewText), 0.7, 74), Ui.Column("Adresse IP", nameof(NetDevice.Ip), 1, 95), Ui.Column("Nom", nameof(NetDevice.Host), 1.2, 90), Ui.Column("Type", nameof(NetDevice.Type), 1, 90),
+            Ui.Column("", nameof(NetDevice.NewText), 0.7, 92), Ui.Column("Adresse IP", nameof(NetDevice.Ip), 1, 95), Ui.Column("Nom", nameof(NetDevice.Host), 1.2, 90), Ui.Column("Type", nameof(NetDevice.Type), 1, 90),
             Ui.Column("Branché sur", nameof(NetDevice.PluggedInto), 1.2, 90), Ui.Column("Adresse MAC", nameof(NetDevice.Mac), 1.2, 90), Ui.Column("Fabricant", nameof(NetDevice.Vendor), 1), Ui.Column("Ports ouverts", nameof(NetDevice.Ports), 1.8), Ui.Column("Vu le", nameof(NetDevice.SeenText), 0.8) })
             _grid.Columns.Add(c);
         _grid.SelectionChanged += (_, _) =>
