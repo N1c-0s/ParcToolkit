@@ -2,6 +2,8 @@
 
 Application Windows pour gérer un parc de postes du domaine par WinRM, sans agent. Elle tourne seulement sur le poste d'administration.
 
+![Fiche d'un poste, données fictives](https://raw.githubusercontent.com/N1c-0s/ParcToolkit/captures/2-fiche.png)
+
 ## Première utilisation
 
 1. Lancer `ParcToolkit.exe` avec un compte administrateur des postes (Maj + clic droit > Exécuter en tant qu'autre utilisateur). Rien à installer.

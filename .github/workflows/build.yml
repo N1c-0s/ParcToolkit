@@ -52,6 +52,18 @@ jobs:
         with:
           name: captures
           path: captures
+      - name: Publier les captures (parc fictif) dans la branche captures
+        if: github.event_name == 'push'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Set-Location captures
+          git init -q -b captures
+          git add *.png
+          git -c user.name=github-actions -c user.email=actions@github.com commit -qm "Captures de ${{ github.sha }}"
+          git push -qf "https://x-access-token:$env:GH_TOKEN@github.com/${{ github.repository }}.git" captures
+          if ($LASTEXITCODE) { exit 1 }
       - name: Préparer le zip
         shell: pwsh
         run: Compress-Archive -Path publish/ParcToolkit.exe, README.md -DestinationPath ParcToolkit-${{ steps.ver.outputs.version }}-win-x64.zip
