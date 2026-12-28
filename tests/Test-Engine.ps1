@@ -176,7 +176,26 @@ if ($ready) {
         Write-Host "      info : empreinte après PsExec, exact $(Test-Password $two)"
     }
     Check 'AnyDesk : rien ne reste dans Windows' @() { -not (Get-ChildItem $env:SystemRoot -Filter 'ParcToolkit-*') }
-    & "${env:ProgramFiles(x86)}\AnyDesk\AnyDesk.exe" --silent --remove
+    function Remove-AnyDesk {
+        Start-Process "${env:ProgramFiles(x86)}\AnyDesk\AnyDesk.exe" '--silent --remove' -Wait
+        for ($i = 0; $i -lt 30 -and (Get-Service 'AnyDesk*'); $i++) { Start-Sleep -Seconds 2 }
+        Get-Process AnyDesk -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 2
+        Remove-Item "$env:ProgramData\AnyDesk" -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if ($px2) {
+        # Poste sans AnyDesk et sans WinRM : tout passe par PsExec, installation comprise
+        Remove-AnyDesk
+        Check 'AnyDesk retiré avant l''essai PsExec' @(Get-Service 'AnyDesk*') { -not (Get-Service 'AnyDesk*') -and -not (Test-Path "$env:ProgramData\AnyDesk\system.conf") }
+        Get-Service WinRM | Stop-Service -Force
+        $l = Run 'Install-AnyDesk' @{ Folder = '%SystemRoot%\@@DOSSIER@@'; File = 'AnyDesk.exe'; Sha256 = (Get-FileHash $ad).Hash; Secret = (Protect-Text $two) } $true @($me) $px2 @($ad)
+        Write-Host "      info : WinRM $((Get-Service WinRM).Status)"
+        $l | ForEach-Object { Write-Host "      info : $(([string]$_).Substring(0, [math]::Min(200, ([string]$_).Length)))" }
+        Check 'AnyDesk réel installé par PsExec, WinRM arrêté, mot de passe réglé' $l { (Get-Service WinRM).Status -eq 'Stopped' -and ($l -match '\|VIA\|psexec') -and ($l -match 'AnyDesk est installé') -and (Get-Service 'AnyDesk*').Status -eq 'Running' -and ($l -match 'Mot de passe d.accès réglé') -and @(Get-Marks).Count -gt 0 -and (Json $l).AnyDesk.Id -and $l[-1] -match 'DONE\|OK' }
+        Check 'AnyDesk par PsExec : rien ne reste dans Windows' @() { -not (Get-ChildItem $env:SystemRoot -Filter 'ParcToolkit-*') }
+        Start-Service WinRM
+    }
+    Remove-AnyDesk
 } else { Write-Host 'IGNORÉ AnyDesk réel : téléchargement impossible' }
 
 if ($script:failed) { Write-Host "$script:failed échec(s)"; exit 1 }
