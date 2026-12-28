@@ -16,7 +16,7 @@ Application Windows pour gérer un parc de postes du domaine par WinRM, sans age
 
 L'exécutable n'est pas signé : SmartScreen peut demander « Informations complémentaires » > « Exécuter quand même ».
 
-## Ce que fait la version 0.5
+## Ce que fait la version 0.6
 
 | Page | Contenu |
 |---|---|
@@ -30,6 +30,7 @@ L'exécutable n'est pas signé : SmartScreen peut demander « Informations compl
 | Switchs | Ports, VLAN, PoE, appareil branché, ports libres depuis N jours, en SNMP v2c ou v3 lecture seule ; commandes Cisco prêtes à coller |
 | Maintenance | Erreurs 24 h, fichiers temporaires, spouleur, DISM + SFC, DNS, GPO, message, redémarrage |
 | Fiche, onglet Office | Moteur d'OfficeToolkit : diagnostic, réinitialisation d'Outlook, identifiants Microsoft 365, licences, caches Teams et Office, réglages Voltn et WebDAV, réparation, mise à jour, désinstallation complète avec simulation, restauration. Pour l'utilisateur connecté ou un autre. La plupart existent aussi dans Maintenance, sur plusieurs postes |
+| Serveurs | Lecture seule : rôles, disques, services automatiques arrêtés, VM Hyper-V et points de contrôle oubliés, tâches Robocopy (résultat, mode miroir), logiciels de sauvegarde vus, NAS QNAP ou Synology en SNMP (place, disques) |
 | Logiciels | Quel poste a quel logiciel et quelle version, ou qui ne l'a pas ; installer un MSI ou un EXE ; désinstaller |
 | Installer AnyDesk | Depuis la fiche ou Parc : installe votre MSI ou EXE sans fenêtre et règle le mot de passe d'accès. S'il est déjà installé, seul le mot de passe change |
 | Scripts | Vos scripts PowerShell, lancés sur les postes cochés |

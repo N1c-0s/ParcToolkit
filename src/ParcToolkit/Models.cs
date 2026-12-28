@@ -77,7 +77,7 @@ public sealed class ServerInfo
     /// <summary>Dernière Sauvegarde Windows Server réussie, « jamais », ou vide si elle n'est pas installée.</summary>
     public string WindowsBackup { get; set; } = "";
 
-    [JsonIgnore] public string DiskText => string.Join("   ", Disks.Select(d => $"{d.Letter} {d.FreeGB:0} / {d.SizeGB:0} Go"));
+    [JsonIgnore] public string DiskText => string.Join("\n", Disks.Select(d => $"{d.Letter} {d.FreeGB:0} / {d.SizeGB:0} Go"));
 
     public List<Alert> Alerts()
     {
