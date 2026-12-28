@@ -65,13 +65,29 @@ public sealed class NetDevice
     public string Ports { get; set; } = "";
     public string Details { get; set; } = "";
     public DateTime Seen { get; set; }
+    /// <summary>Type choisi à la main : les scans ne le changent plus.</summary>
+    public bool TypeFixed { get; set; }
+    public string Place { get; set; } = "";
+    public string Note { get; set; } = "";
+    /// <summary>« http » ou « https », d'après la dernière vérification.</summary>
+    public string Web { get; set; } = "";
+    public PrinterStatus? Printer { get; set; }
+    public string PrinterProblem { get; set; } = "";
+    [JsonIgnore] public bool IsPrinter => Type == "Imprimante";
+    [JsonIgnore] public string Label => Host.Length > 0 ? Host : Ip;
+    [JsonIgnore] public string PlaceText => Place.Length > 0 ? Place : Printer?.Location ?? "";
+    [JsonIgnore] public string PagesText => Printer?.Pages is { } n ? n.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo("fr-FR")) : "";
+    [JsonIgnore] public string ModelText => Printer is { Model.Length: > 0 } p ? p.Model : Vendor;
+    [JsonIgnore] public List<Supply> Inks => Printer?.Inks ?? new();
+    [JsonIgnore] public string PrinterState => PrinterProblem.Length > 0 ? PrinterProblem : Printer == null ? "Jamais relevée" : Printer.Errors.Length > 0 ? Printer.Errors : "Prête";
+    [JsonIgnore] public string PrinterRead => Printer?.Read.ToString("dd/MM HH:mm") ?? "";
     [JsonIgnore] public bool IsNew { get; set; }
     [JsonIgnore] public string NewText => IsNew ? "NOUVEAU" : "";
     [JsonIgnore] public string OsInfo => string.Join(" · ", new[] { Os, Info }.Where(x => x.Length > 0));
     [JsonIgnore] public string SeenText => Seen.ToString("dd/MM HH:mm");
     [JsonIgnore] public string PluggedInto { get; set; } = "";
 
-    public bool Matches(string q) => q.Length == 0 || Ip == q || new[] { Ip, Host, Vendor, Type, Ports, Os, Info }.Any(x => x.Contains(q, StringComparison.OrdinalIgnoreCase)) || MacAddress.Contains(Mac, q);
+    public bool Matches(string q) => q.Length == 0 || Ip == q || new[] { Ip, Host, Vendor, Type, Ports, Os, Info, Place, Note, Printer?.Model ?? "", Printer?.Serial ?? "" }.Any(x => x.Contains(q, StringComparison.OrdinalIgnoreCase)) || MacAddress.Contains(Mac, q);
 }
 
 public static class MacAddress
@@ -137,6 +153,7 @@ public sealed class NetworkData
             if (h.Vendor.Length > 0) d.Vendor = h.Vendor;
             if (h.Hostname.Length > 0) d.Host = h.Hostname;
             if (h.Os.Length > 0) d.Os = h.Os;
+            if (h.Open("tcp", 443)) d.Web = "https"; else if (h.Open("tcp", 80)) d.Web = "http";
             if (h.Info.Length > 0) d.Info = h.Info;
             if (h.Vendor.Length == 0) h.Vendor = d.Vendor;
             if (h.Hostname.Length == 0) h.Hostname = d.Host;
@@ -147,7 +164,7 @@ public sealed class NetworkData
                 var lines = h.OpenPorts.SelectMany(p => new[] { $"{p.Key} : {p.Describe()}" }.Concat(p.Scripts.Select(s => "    " + s))).Concat(h.HostScripts);
                 var text = string.Join("\n", lines);
                 d.Details = text.Length > 8000 ? text[..8000] + "…" : text;
-                d.Type = type;
+                if (!d.TypeFixed && d.Printer == null) d.Type = type;
             }
             else if (d.Type.Length == 0 || d.Type == "Inconnu") d.Type = type;
         }

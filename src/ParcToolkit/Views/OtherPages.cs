@@ -105,10 +105,12 @@ public sealed class SettingsPage : UserControl
         var thr = Field("Postes traités en même temps", "De 1 à 32.", s.Throttle.ToString());
         var psx = Field("Chemin de PsExec", "Facultatif. Vide : cherché à côté de l'application, dans le PATH, puis proposé au téléchargement chez Microsoft.", s.PsExecPath);
         var nm = Field("Chemin de nmap", "Facultatif. Vide : cherché dans Program Files puis dans le PATH.", s.NmapPath);
+        var pc = Field("Community SNMP des imprimantes", "Lecture seule. Vide : « public », la valeur d'usine de la plupart des imprimantes.", main.Store.PrinterCommunity() is "public" ? "" : main.Store.PrinterCommunity());
         var save = Ui.Button("Enregistrer", () =>
         {
             if (!int.TryParse(thr.Text, out var n) || n is < 1 or > 32) { MessageBox.Show(main, "Postes en même temps : un nombre entre 1 et 32.", "Parc Toolkit"); return; }
             s.Technician = tech.Text.Trim(); s.AdminAddresses = addr.Text.Trim(); s.SearchBase = ou.Text.Trim(); s.Throttle = n; s.PsExecPath = psx.Text.Trim().Trim('"'); s.NmapPath = nm.Text.Trim().Trim('"');
+            s.PrinterCommunity = SavedSwitch.Protect(pc.Text.Trim());
             main.Store.SaveSettings();
             main.AddLog(LogLevel.Ok, "Réglages enregistrés.");
         }, "Primary");

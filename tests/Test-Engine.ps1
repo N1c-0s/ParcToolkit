@@ -27,6 +27,7 @@ foreach ($remote in $false, $true) {
     $w = if ($remote) { 'WinRM' } else { 'local' }
     $l = Run 'Get-Inventory' @{} $remote
     Check "$w inventaire" $l { $j = Json $l; $j.Os -match 'Windows' -and $j.Disks.Count -ge 1 -and $j.Networks[0].Mac -match ':' -and $j.Software.Count -gt 3 -and $l[-1] -match 'DONE\|OK' }
+    $l = Run 'Get-Health' @{} $remote; Check "$w relevé du matin" $l { $j = Json $l; $j.Disks.Count -ge 1 -and $j.LastBoot -and $l[-1] -match 'DONE\|OK' -and (($l -join '').Length -lt 4000) }
     $l = Run 'Get-ServiceList' @{} $remote; Check "$w services" $l { (Json $l).Items.Count -gt 50 }
     $l = Run 'Get-ProcessList' @{} $remote; Check "$w processus" $l { (Json $l).Items.Count -gt 10 }
     $l = Run 'Show-RecentErrors' @{} $remote; Check "$w erreurs 24 h" $l { $l[-1] -match 'DONE\|(OK|ATTENTION)' }

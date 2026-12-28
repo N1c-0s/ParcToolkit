@@ -21,6 +21,9 @@ public sealed class AppSettings
     public int Throttle { get; set; } = 12;
     public string SearchBase { get; set; } = "";
     public string NmapPath { get; set; } = "";
+    /// <summary>Community SNMP des imprimantes, chiffrée ; vide = « public ».</summary>
+    public string PrinterCommunity { get; set; } = "";
+    public DateTime? MorningRead { get; set; }
     public bool PingForSwitches { get; set; } = true;
 }
 
@@ -45,7 +48,7 @@ public sealed class SavedSwitch
 
     static readonly byte[] Entropy = Encoding.ASCII.GetBytes("ParcToolkit");
     public static string Protect(string s) => s.Length == 0 ? "" : Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(s), Entropy, DataProtectionScope.CurrentUser));
-    static string Unprotect(string s) => s.Length == 0 ? "" : Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(s), Entropy, DataProtectionScope.CurrentUser));
+    internal static string Unprotect(string s) => s.Length == 0 ? "" : Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(s), Entropy, DataProtectionScope.CurrentUser));
 
     /// <summary>Lève CryptographicException si les secrets ont été saisis par un autre compte Windows.</summary>
     internal SwitchConf ToConf() => new()
@@ -116,6 +119,13 @@ public sealed class Store
     }
 
     public void SaveParc() => Write(ParcFile, Postes.ToList());
+    /// <summary>Community à utiliser pour les imprimantes ; « public » si rien n'est réglé ou si elle a été saisie par un autre compte Windows.</summary>
+    public string PrinterCommunity()
+    {
+        try { return Settings.PrinterCommunity.Length > 0 ? SavedSwitch.Unprotect(Settings.PrinterCommunity) : "public"; }
+        catch (Exception ex) when (ex is CryptographicException or FormatException) { return "public"; }
+    }
+
     public void SaveNetwork() => Write(NetworkFile, Network);
     public void SaveSwitches() => Write(SwitchFile, Switches.ToList());
 

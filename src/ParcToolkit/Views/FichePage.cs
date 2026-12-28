@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
+using ParcToolkit.Network;
 using ParcToolkit.Services;
 
 namespace ParcToolkit.Views;
@@ -17,6 +18,7 @@ public sealed class FichePage : UserControl
 {
     readonly MainWindow _main;
     Poste? _p;
+    NetDevice? _d;
     int _tab;
     List<ServiceItem> _services = new();
     List<ProcessItem> _processes = new();
@@ -35,10 +37,13 @@ public sealed class FichePage : UserControl
         Build();
     }
 
-    public void Show(Poste p) { if (_p != p) { _p = p; _tab = 0; _services = new(); _processes = new(); } Build(); }
+    public void Show(NetDevice d) { _d = d; Build(); }
+
+    public void Show(Poste p) { _d = null; if (_p != p) { _p = p; _tab = 0; _services = new(); _processes = new(); } Build(); }
 
     void Build()
     {
+        if (_d is { } dev) { BuildDevice(dev); return; }
         if (_p is not { } p)
         {
             Content = Ui.Stack(8, Ui.H1("Fiche"), Ui.Body("Cherchez un appareil en haut de la fenêtre, ou double-cliquez sur un poste dans la page Parc."));
@@ -103,28 +108,81 @@ public sealed class FichePage : UserControl
         catch (Exception ex) { _main.AddLog(LogLevel.Erreur, ex.Message); }
     }
 
+    static void AddCard(Panel wrap, string title, (string, string?)[] rows)
+    {
+        var g = new Grid();
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(104) });
+        g.ColumnDefinitions.Add(new ColumnDefinition());
+        foreach (var (k, v) in rows.Where(r => !string.IsNullOrWhiteSpace(r.Item2)))
+        {
+            g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var a = Ui.Small(k); a.Margin = new Thickness(0, 3, 8, 3);
+            // Champ en lecture seule : la valeur se sélectionne et se copie.
+            var b = new TextBox { Text = v, IsReadOnly = true, BorderThickness = new Thickness(0), Padding = new Thickness(0), Background = null, FontSize = 13.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 2) };
+            System.Windows.Automation.AutomationProperties.SetName(b, k);
+            Grid.SetRow(a, g.RowDefinitions.Count - 1); Grid.SetRow(b, g.RowDefinitions.Count - 1); Grid.SetColumn(b, 1);
+            g.Children.Add(a); g.Children.Add(b);
+        }
+        var c = Ui.Card(Ui.Stack(4, Ui.H2(title), g), margin: new Thickness(0, 0, 12, 12));
+        c.Width = 340;
+        wrap.Children.Add(c);
+    }
+
+    void BuildDevice(NetDevice d)
+    {
+        var badges = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+        badges.Children.Add(Ui.Badge(d.Type.Length > 0 ? d.Type : "Type inconnu", "neutral"));
+        badges.Children.Add(Ui.Badge("vu le " + d.SeenText, "neutral"));
+        if (d.IsNew) badges.Children.Add(Ui.Badge("NOUVEAU", "warn"));
+        if (d.PrinterProblem.Length > 0) badges.Children.Add(Ui.Badge(d.PrinterProblem, "warn"));
+        if (d.Printer is { Errors.Length: > 0 } bad) badges.Children.Add(Ui.Badge(bad.Errors, "warn"));
+
+        var link = new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run((d.Web.Length > 0 ? d.Web + "://" : "") + d.Ip));
+        link.Click += async (_, _) => await _main.OpenWebAsync(d);
+        var web = new TextBlock(link) { FontSize = 15 };
+        var actions = new WrapPanel { Children = { Ui.Button("Page d'administration", async () => await _main.OpenWebAsync(d), "Primary") } };
+        if (d.IsPrinter) actions.Children.Add(Ui.Button("Relever encres et compteur", async () => await _main.ReadPrintersAsync(new[] { d })));
+
+        var top = Ui.Stack(8, Ui.H1(d.Label), web, badges, actions);
+        top.Margin = new Thickness(0, 0, 0, 10);
+        var wrap = new WrapPanel();
+        var net = _main.Store.Network;
+
+        if (d.Printer is { } p)
+        {
+            AddCard(wrap, "Imprimante", new (string, string?)[] { ("Modèle", p.Model), ("N° de série", p.Serial), ("Compteur", d.PagesText.Length > 0 ? d.PagesText + " pages" : "Non communiqué"), ("État", p.Errors.Length > 0 ? p.Errors : "Prête"), ("Relevé le", p.Read.ToString("dd/MM/yyyy HH:mm")) });
+            AddCard(wrap, "Encres et toners", p.Inks.Select(s => (s.Color switch { "K" => "Noir", "C" => "Cyan", "M" => "Magenta", "J" => "Jaune", _ => "Encre" }, (string?)$"{s.Text}   {s.Name}")).ToArray());
+            if (p.Supplies.Any(s => s.Kind != "encre")) AddCard(wrap, "Autres pièces", p.Supplies.Where(s => s.Kind != "encre").Select(s => (s.Kind == "déchets" ? "Bac, place libre" : "Usure, reste", (string?)$"{s.Text}   {s.Name}")).ToArray());
+        }
+        AddCard(wrap, "Réseau", new (string, string?)[] { ("Adresse IP", d.Ip), ("Nom", d.Host), ("MAC", d.Mac), ("Fabricant", d.Vendor), ("Ports ouverts", d.Ports), ("Système", d.OsInfo) });
+        if (d.Mac.Length > 0 && net.Locate(new[] { d.Mac }) is { } loc)
+        {
+            var behind = loc.Certain ? string.Join(", ", loc.Port.Macs.Where(m => m != loc.Mac).Take(4).Select(m => m.Host.Length > 0 ? m.Host : m.Mac)) : "";
+            AddCard(wrap, loc.Certain ? "Branché sur" : "Vu derrière (port exact inconnu)", new (string, string?)[] { ("Switch", loc.Port.Switch), ("Port", loc.Port.Name), ("Description", loc.Port.Alias), ("VLAN", loc.Port.Vlan), ("PoE", loc.Port.Poe), (d.Type == "Téléphone IP" ? "PC derrière" : "Aussi dessus", behind), ("Relevé le", loc.Port.Read.ToString("dd/MM/yyyy HH:mm")) });
+        }
+
+        var place = Ui.Named(new TextBox { Text = d.Place }, "Emplacement");
+        place.LostFocus += (_, _) => { if (d.Place == place.Text) return; d.Place = place.Text; _main.Store.SaveNetwork(); };
+        var note = Ui.Named(new TextBox { Text = d.Note, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 60 }, "Note");
+        note.LostFocus += (_, _) => { if (d.Note == note.Text) return; d.Note = note.Text; _main.Store.SaveNetwork(); };
+        var type = Ui.Named(new ComboBox { ItemsSource = Classifier.Types.Skip(1).ToList(), SelectedItem = d.Type.Length > 0 ? d.Type : "Inconnu" }, "Type d'appareil");
+        type.SelectionChanged += (_, _) => { d.Type = (string)type.SelectedItem; d.TypeFixed = true; _main.NotifyNetwork(); };
+        var mine = Ui.Card(Ui.Stack(6, Ui.H2("Vos informations"), Ui.Small("Emplacement, ou personne qui l'utilise"), place, Ui.Small("Note"), note, Ui.Small("Type, si l'application s'est trompée"), type), margin: new Thickness(0, 0, 12, 12));
+        mine.Width = 340;
+        wrap.Children.Add(mine);
+        if (d.Details.Length > 0) { var det = Ui.Card(Ui.Stack(4, Ui.H2("Détails du scan"), Ui.Small(d.Details)), margin: new Thickness(0, 0, 12, 12)); det.Width = 692; wrap.Children.Add(det); }
+
+        var root = new DockPanel();
+        DockPanel.SetDock(top, Dock.Top);
+        root.Children.Add(top);
+        root.Children.Add(Ui.Scroll(wrap));
+        Content = root;
+    }
+
     UIElement Summary(Poste p)
     {
         var wrap = new WrapPanel { Margin = new Thickness(12) };
-        void Card(string title, params (string, string?)[] rows)
-        {
-            var g = new Grid();
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(104) });
-            g.ColumnDefinitions.Add(new ColumnDefinition());
-            foreach (var (k, v) in rows.Where(r => !string.IsNullOrWhiteSpace(r.Item2)))
-            {
-                g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                var a = Ui.Small(k); a.Margin = new Thickness(0, 3, 8, 3);
-                // Champ en lecture seule : la valeur se sélectionne et se copie.
-                var b = new TextBox { Text = v, IsReadOnly = true, BorderThickness = new Thickness(0), Padding = new Thickness(0), Background = null, FontSize = 13.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 2) };
-                System.Windows.Automation.AutomationProperties.SetName(b, k);
-                Grid.SetRow(a, g.RowDefinitions.Count - 1); Grid.SetRow(b, g.RowDefinitions.Count - 1); Grid.SetColumn(b, 1);
-                g.Children.Add(a); g.Children.Add(b);
-            }
-            var c = Ui.Card(Ui.Stack(4, Ui.H2(title), g), margin: new Thickness(0, 0, 12, 12));
-            c.Width = 340;
-            wrap.Children.Add(c);
-        }
+        void Card(string title, params (string, string?)[] rows) => AddCard(wrap, title, rows);
         var i = p.Inventory;
         Card("Utilisateur et annuaire", ("Session", p.User.Length > 0 ? p.User : "Aucune session connue"), ("Adresse IP", p.Ip), ("OU", p.Ou), ("Description", p.Description), ("Connexion AD", p.LastLogon), ("Domaine", i?.Domain));
         var net = _main.Store.Network;

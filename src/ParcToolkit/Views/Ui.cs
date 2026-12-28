@@ -90,6 +90,31 @@ public static class Ui
         return new() { Header = header, Binding = new System.Windows.Data.Binding(path) { Mode = System.Windows.Data.BindingMode.OneWay }, Width = new DataGridLength(width, DataGridLengthUnitType.Star), MinWidth = min, ElementStyle = style };
     }
 
+    /// <summary>Adresse IP cliquable ; le clic est traité par OnLink.</summary>
+    public static DataGridHyperlinkColumn LinkColumn(string header, string path, double width, double min) =>
+        new() { Header = header, Binding = new System.Windows.Data.Binding(path) { Mode = System.Windows.Data.BindingMode.OneWay }, Width = new DataGridLength(width, DataGridLengthUnitType.Star), MinWidth = min };
+
+    public static void OnLink<T>(DataGrid grid, Action<T> open) where T : class =>
+        grid.AddHandler(System.Windows.Documents.Hyperlink.ClickEvent, new RoutedEventHandler((_, e) => { if (e.OriginalSource is FrameworkContentElement { DataContext: T item }) { e.Handled = true; open(item); } }));
+
+    /// <summary>Niveaux d'encre : une barre et un pourcentage par couleur, le nom complet au survol.</summary>
+    public static readonly DataTemplate InkTemplate = (DataTemplate)System.Windows.Markup.XamlReader.Parse("""
+        <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+          <ItemsControl ItemsSource="{Binding Inks}" Focusable="False">
+            <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate><DataTemplate>
+              <StackPanel Orientation="Horizontal" Margin="0,0,10,0" ToolTip="{Binding Tip}">
+                <TextBlock Text="{Binding Label}" FontWeight="SemiBold" FontSize="12" Width="12" VerticalAlignment="Center"/>
+                <Border Width="42" Height="12" BorderBrush="#9A9A9A" BorderThickness="1" CornerRadius="2" VerticalAlignment="Center" Background="White">
+                  <Border Width="{Binding BarWidth}" Background="{Binding Brush}" HorizontalAlignment="Left"/>
+                </Border>
+                <TextBlock Text="{Binding Text}" FontSize="12" Margin="4,0,0,0" MinWidth="34" VerticalAlignment="Center"/>
+              </StackPanel>
+            </DataTemplate></ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </DataTemplate>
+        """);
+
     public static TextBlock Label(string text) => new() { Text = text, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
 
     public static T Named<T>(T e, string name) where T : DependencyObject { System.Windows.Automation.AutomationProperties.SetName(e, name); return e; }

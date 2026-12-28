@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using ParcToolkit.Network;
 
 namespace ParcToolkit.Services;
@@ -51,6 +52,14 @@ static class DemoData
         Dev("192.0.2.34", "02:00:5E:00:00:34", "PC-COMPTA-04", "", "Windows", "135 msrpc, 445 microsoft-ds, 5985 http");
         Dev("192.0.2.80", "02:00:5E:00:00:80", "TEL-204", "Yealink", "Téléphone IP", "80 http, U:5060 sip");
         Dev("192.0.2.90", "02:00:5E:00:00:90", "", "Hikvision", "Caméra IP", "80 http, 554 rtsp, 8000 http-alt");
+        void Prn(string ip, string mac, string host, string model, long pages, string err, params (string, int)[] inks) => s.Network.Devices.Add(new()
+        {
+            Ip = ip, Mac = mac, Host = host, Vendor = "Fabricant", Type = "Imprimante", Ports = "80 http, 443 https, 9100 jetdirect", Web = "https", Seen = now, Place = host == "IMP-ACCUEIL" ? "Accueil" : "Étage 1, couloir",
+            Printer = new() { Model = model, Serial = "DEMO" + mac[^2..], Pages = pages, Errors = err, Read = now, Supplies = inks.Select(i => new Supply { Name = "Toner " + i.Item1, Color = i.Item1, Percent = i.Item2 }).Append(new Supply { Name = "Tambour", Kind = "usure", Percent = 64 }).ToList() },
+        });
+        Prn("192.0.2.70", "02:00:5E:00:00:70", "IMP-ACCUEIL", "Laser Couleur M400", 48213, "", ("K", 54), ("C", 8), ("M", 71), ("J", 33));
+        Prn("192.0.2.71", "02:00:5E:00:00:71", "IMP-ETAGE1", "Laser Mono 3000", 182940, "bac vide", ("K", 22));
+        s.Settings.MorningRead = now;
         s.Network.SetReference();
         Dev("192.0.2.117", "02:00:5E:00:01:17", "", "Inconnu", "Appareil web", "80 http");
         s.AddJournal(new() { Time = now.AddHours(-3), Technician = "admin.demo", Computer = "PC-COMPTA-04", Action = "Vider la file d'impression", Status = "OK", Details = "File d'impression vidée (3 fichier(s)), spouleur redémarré." });

@@ -15,6 +15,8 @@ namespace ParcToolkit.Network
 {
     class SnmpException : Exception { public SnmpException(string m) : base(m) { } }
 
+    class SnmpNoSuchName : SnmpException { public SnmpNoSuchName() : base("Valeur inconnue de l'équipement") { } }
+
     class SnmpVar
     {
         public string Oid;
@@ -234,6 +236,19 @@ namespace ParcToolkit.Network
         public List<SnmpVar> Walk(string root, int vlan = 0, int maxRep = 25)
         {
             var res = new List<SnmpVar>();
+            if (c.Version == 1)
+            {
+                // SNMP v1 : pas de GetBulk, et la fin de l'arbre arrive comme une erreur « noSuchName ».
+                for (string at = root; res.Count < 5000;)
+                {
+                    List<SnmpVar> one;
+                    try { one = Request(0xA1, new[] { at }, 0, 0, vlan); }
+                    catch (SnmpNoSuchName) { return res; }
+                    if (one.Count == 0 || one[0].IsEnd || one[0].Oid == at || !one[0].Oid.StartsWith(root + ".")) return res;
+                    res.Add(one[0]); at = one[0].Oid;
+                }
+                return res;
+            }
             string cur = root;
             string prefix = root + ".";
             for (int guard = 0; guard < 20000; guard++)
@@ -260,7 +275,7 @@ namespace ParcToolkit.Network
             for (int attempt = 0; attempt <= c.Retries; attempt++)
             {
                 int id = ++reqId;
-                var msg = Ber.Tlv(0x30, Ber.Cat(Ber.Int(1), Ber.Str(community), Pdu(pduType, id, a, b, oids)));
+                var msg = Ber.Tlv(0x30, Ber.Cat(Ber.Int(c.Version == 1 ? 0 : 1), Ber.Str(community), Pdu(pduType, id, a, b, oids)));
                 var resp = SendReceive(msg, data =>
                 {
                     int pos = 0, end;
@@ -302,6 +317,7 @@ namespace ParcToolkit.Network
                     int rid, err, errIdx; byte ptype;
                     var vars = ParsePdu(data, pos, out ptype, out rid, out err, out errIdx);
                     if (rid != expectedId) continue;
+                    if (err == 2) throw new SnmpNoSuchName();
                     if (err != 0) throw new SnmpException("Erreur SNMP : " + ErrName(err));
                     return vars;
                 }

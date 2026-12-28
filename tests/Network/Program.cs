@@ -50,6 +50,30 @@ using (var sw = new FakeSwitch(Path.Combine(AppContext.BaseDirectory, "data", "s
     Check("mauvaise community signalée", bad.Errors.Count == 1 && bad.Results.Count == 0);
 }
 
+using (var pr = new FakeSwitch(Path.Combine(AppContext.BaseDirectory, "data", "imprimante-couleur.txt")))
+{
+    var s = PrinterReader.Read("127.0.0.1", "essai", pr.Port, 600);
+    Check("imprimante : modèle, série, compteur", s.Model == "Modele Couleur 400" && s.Serial == "DEMO123" && s.Pages == 48213, $"{s.Model} {s.Serial} {s.Pages}");
+    Check("imprimante : quatre encres et leurs couleurs", string.Join(" ", s.Inks.Select(i => i.Color + i.Percent)) == "K50 C8 M100 J0", string.Join(" ", s.Inks.Select(i => i.Color + i.Percent)));
+    Check("imprimante : bac et tambour hors des encres", s.Supplies.Count == 6 && s.Supplies[4].Kind == "déchets" && s.Supplies[5].Kind == "usure" && s.Lowest == 0);
+    Check("imprimante : bourrage signalé", s.Errors == "bourrage", s.Errors);
+    var refused = false;
+    try { PrinterReader.Read("127.0.0.1", "faux", pr.Port, 200); } catch (SnmpException) { refused = true; }
+    Check("imprimante : mauvaise community signalée", refused);
+}
+using (var pr = new FakeSwitch(Path.Combine(AppContext.BaseDirectory, "data", "imprimante-ancienne.txt")) { OnlyV1 = true })
+{
+    var s = PrinterReader.Read("127.0.0.1", "essai", pr.Port, 300);
+    Check("vieille imprimante SNMP v1 sans pourcentage", s.Inks.Count == 1 && s.Inks[0] is { Percent: null, State: "OK", Color: "K", Name: "Toner noir économique" } && s.Lowest == 101 && s.Pages == 900, s.Inks.FirstOrDefault()?.Tip);
+}
+using (var sw = new FakeSwitch(Path.Combine(AppContext.BaseDirectory, "data", "switch-simule.txt")))
+{
+    var why = "";
+    try { PrinterReader.Read("127.0.0.1", "essai", sw.Port, 300); } catch (SnmpException e) { why = e.Message; }
+    Check("un switch n'est pas une imprimante", why.Contains("pas une imprimante"), why);
+}
+Check("page web : aucun port ouvert", await WebAccess.ProbeAsync("127.0.0.1") is "" or "http" or "https");
+
 const string xml = "<?xml version=\"1.0\"?><!DOCTYPE nmaprun><nmaprun><host><status state=\"up\"/><address addr=\"192.0.2.90\" addrtype=\"ipv4\"/><address addr=\"02:00:5e:00:00:90\" addrtype=\"mac\" vendor=\"Hikvision\"/><ports><port protocol=\"tcp\" portid=\"554\"><state state=\"open\"/><service name=\"rtsp\"/></port></ports></host>";
 var f = Path.GetTempFileName();
 File.WriteAllText(f, xml);
@@ -62,6 +86,11 @@ Check("caméra reconnue", n2.Devices[0].Type == "Caméra IP" && n2.Devices[0].Po
 n2.SetReference();
 n2.Merge(new[] { new NmapHost { Ip = "192.0.2.91", Mac = "02:00:5E:00:00:90" }, new NmapHost { Ip = "192.0.2.92", Mac = "02:00:5E:00:00:92" } });
 Check("même MAC, nouvelle IP : même appareil, type et ports gardés", n2.Devices.Count == 2 && n2.Devices[0] is { Ip: "192.0.2.91", Type: "Caméra IP", IsNew: false } && n2.Devices[0].Ports.Contains("554"));
+n2.Devices[1].Type = "Imprimante"; n2.Devices[1].TypeFixed = true;
+var web = new NmapHost { Ip = "192.0.2.92", Mac = "02:00:5E:00:00:92" };
+web.Ports["tcp/443"] = new NmapPort { Proto = "tcp", Port = "443", State = "open" };
+n2.Merge(new[] { web });
+Check("type choisi à la main gardé, https retenu", n2.Devices[1] is { Type: "Imprimante", Web: "https" }, n2.Devices[1].Type + n2.Devices[1].Web);
 Check("nouvel appareil signalé", n2.Devices[1].IsNew);
 Check("recherche MAC toutes écritures", MacAddress.Contains("02:00:5E:00:00:90", "0200.5e00.0090") && MacAddress.Contains("02:00:5E:00:00:90", "5e-00-00") && !MacAddress.Contains("19:21:68:10:00:00", "192.168.10"));
 var lib = new List<NmapScript> { new() { Name = "smb-brute", Categories = { "intrusive", "brute" } }, new() { Name = "http-title", Categories = { "safe" } } };

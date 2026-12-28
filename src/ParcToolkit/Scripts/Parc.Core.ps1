@@ -67,6 +67,20 @@ function Get-Inventory($A) {
     'OK|Inventaire lu.'
 }
 
+function Get-Health($A) {
+    # Version légère de l'inventaire, pour le relevé du matin : pas de logiciels ni de matériel.
+    $os = Get-CimInstance Win32_OperatingSystem
+    $disks = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | Where-Object { $_.Size -gt 0 } | ForEach-Object {
+        [pscustomobject]@{ Letter = [string]$_.DeviceID; SizeGB = [math]::Round($_.Size / 1GB, 1); FreeGB = [math]::Round($_.FreeSpace / 1GB, 1) } })
+    $phys = @(Get-Try { Get-PhysicalDisk | ForEach-Object { [pscustomobject]@{ Name = [string]$_.FriendlyName; Media = [string]$_.MediaType; Health = [string]$_.HealthStatus } } } @())
+    $av = @(Get-Try { Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction Stop | ForEach-Object {
+        [pscustomobject]@{ Name = [string]$_.displayName; Active = [bool]($_.productState -band 0x1000); UpToDate = -not [bool]($_.productState -band 0x10) } } } @())
+    $reboot = (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') -or
+              (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired')
+    ConvertTo-Line ([pscustomobject]@{ Kind = 'health'; Date = (Get-Date).ToString('yyyy-MM-dd HH:mm'); LastBoot = Get-DateText $os.LastBootUpTime
+        RebootPending = [bool]$reboot; User = [string](Get-Try { Get-OpenUser }); Disks = $disks; PhysicalDisks = $phys; Antivirus = $av })
+}
+
 function Get-ServiceList($A) {
     $l = @(Get-CimInstance Win32_Service | Sort-Object DisplayName | ForEach-Object {
         [pscustomobject]@{ Name = [string]$_.Name; Title = [string]$_.DisplayName; State = $(if ($_.State -eq 'Running') { 'Démarré' } else { 'Arrêté' }); Start = [string]$_.StartMode; Account = [string]$_.StartName } })
@@ -188,7 +202,7 @@ function Stop-PosteRestart($A) {
     if ($LASTEXITCODE -eq 0) { 'OK|Redémarrage annulé.' } elseif ($LASTEXITCODE -eq 1116) { 'ATTENTION|Aucun redémarrage n''était prévu.' } else { "ERREUR|$out" }
 }
 
-$ParcActions = @('Get-Inventory', 'Get-ServiceList', 'Get-ProcessList', 'Set-ServiceState', 'Stop-OneProcess', 'Show-RecentErrors',
+$ParcActions = @('Get-Inventory', 'Get-Health', 'Get-ServiceList', 'Get-ProcessList', 'Set-ServiceState', 'Stop-OneProcess', 'Show-RecentErrors',
     'Clear-TempFiles', 'Clear-DnsCache', 'Update-GroupPolicy', 'Clear-PrintQueue', 'Repair-WindowsFiles', 'Send-UserMessage', 'Restart-Poste', 'Stop-PosteRestart')
 
 function Invoke-ParcAction([string]$Computer, [string]$Action, [string]$ArgsJson) {

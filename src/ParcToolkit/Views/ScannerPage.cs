@@ -52,10 +52,12 @@ public sealed class ScannerPage : UserControl
         _new.Click += (_, _) => Fill();
         main.NetworkChanged += Fill;
 
-        foreach (var c in new[] {
-            Ui.Column("", nameof(NetDevice.NewText), 0.7, 92), Ui.Column("Adresse IP", nameof(NetDevice.Ip), 1, 95), Ui.Column("Nom", nameof(NetDevice.Host), 1.2, 90), Ui.Column("Type", nameof(NetDevice.Type), 1, 90),
+        foreach (var c in new DataGridColumn[] {
+            Ui.Column("", nameof(NetDevice.NewText), 0.7, 92), Ui.LinkColumn("Page web", nameof(NetDevice.Ip), 1, 95), Ui.Column("Nom", nameof(NetDevice.Host), 1.2, 90), Ui.Column("Type", nameof(NetDevice.Type), 1, 90),
             Ui.Column("Branché sur", nameof(NetDevice.PluggedInto), 1.2, 90), Ui.Column("Adresse MAC", nameof(NetDevice.Mac), 1.2, 90), Ui.Column("Fabricant", nameof(NetDevice.Vendor), 1), Ui.Column("Ports ouverts", nameof(NetDevice.Ports), 1.8), Ui.Column("Vu le", nameof(NetDevice.SeenText), 0.8) })
             _grid.Columns.Add(c);
+        Ui.OnLink<NetDevice>(_grid, async d => await main.OpenWebAsync(d));
+        _grid.MouseDoubleClick += (_, e) => { if (e.OriginalSource is FrameworkElement { DataContext: NetDevice }) OpenFiche(); };
         _grid.SelectionChanged += (_, _) =>
         {
             var d = Sel;
@@ -73,8 +75,7 @@ public sealed class ScannerPage : UserControl
             Ui.Button("Définir comme référence", SetReference), Ui.Button("Exporter", Export) } };
         top.Children.Add(bar);
         top.Children.Add(new WrapPanel { Margin = new Thickness(0, 8, 0, 0), Children = {
-            Ui.Button("Ouvrir la fiche", OpenFiche), Ui.Button("Page web", () => With(d => Ui.Open((HasPort(d, 80) || !HasPort(d, 443) ? "http://" : "https://") + d.Ip))),
-            Ui.Button("Vidéo RTSP", () => With(d => Ui.Open($"rtsp://{d.Ip}:554/"))), Ui.Button("Scan détaillé", async () => { if (Sel is { } d) await DetailAsync(d); else With(_ => { }); }), Ui.Button("Oublier", Forget) } });
+            Ui.Button("Ouvrir la fiche", OpenFiche), Ui.Button("Vidéo RTSP", () => With(d => Ui.Open($"rtsp://{d.Ip}:554/"))), Ui.Button("Scan détaillé", async () => { if (Sel is { } d) await DetailAsync(d); else With(_ => { }); }), Ui.Button("Oublier", Forget) } });
         top.Children.Add(_count);
         _count.Margin = new Thickness(0, 6, 0, 8);
 
@@ -99,7 +100,9 @@ public sealed class ScannerPage : UserControl
     NetDevice? Sel => _grid.SelectedItem as NetDevice;
     ScanProfile Profile => (ScanProfile)((ComboBoxItem)_profile.SelectedItem).Tag;
     void With(Action<NetDevice> a) { if (Sel is { } d) a(d); else MessageBox.Show(_main, "Choisissez un appareil dans la liste.", "Parc Toolkit"); }
-    static bool HasPort(NetDevice d, int port) => d.Ports.Split(", ").Any(p => p.Split(' ')[0] == port.ToString());
+
+    /// <summary>Choisit un type de scan par son nom, sans le lancer.</summary>
+    public void Select(string profile) => _profile.SelectedItem = _profile.Items.Cast<ComboBoxItem>().First(i => ((ScanProfile)i.Tag).Name == profile);
 
     public void SetFilter(string q) { _type.SelectedIndex = 0; _new.IsChecked = false; _filter.Text = q; }
 
@@ -142,7 +145,7 @@ public sealed class ScannerPage : UserControl
         _lastTarget = t;
     }
 
-    Task DetailAsync(NetDevice d) => RunAsync($"-sS -sV -O --osscan-guess --top-ports 1000 -sC -T4 --open {d.Ip}", "Scan détaillé de " + d.Ip, false);
+    public Task DetailAsync(NetDevice d) => RunAsync($"-sS -sV -O --osscan-guess --top-ports 1000 -sC -T4 --open {d.Ip}", "Scan détaillé de " + d.Ip, false);
 
     async Task RunAsync(string args, string name, bool intrusive)
     {
@@ -184,8 +187,7 @@ public sealed class ScannerPage : UserControl
     {
         var s = _main.Store;
         var p = s.Postes.FirstOrDefault(x => d.Mac.Length > 0 && s.MacsOf(x).Contains(d.Mac)) ?? (d.Host.Length > 0 ? s.Find(d.Host) ?? s.Find(d.Host.Split('.')[0]) : null);
-        if (p != null) { _main.OpenFiche(p); return; }
-        MessageBox.Show(_main, d.Type == "Windows" ? "Aucune fiche pour ce poste. Ajoutez-le dans la page Parc avec son nom dans le domaine." : "Les fiches sont réservées aux postes Windows du domaine. Les détails de cet appareil sont sous la liste.", "Parc Toolkit");
+        if (p != null) _main.OpenFiche(p); else _main.OpenDevice(d);
     });
 
     void Forget() => With(d =>

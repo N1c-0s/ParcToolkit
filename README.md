@@ -2,7 +2,7 @@
 
 Application Windows pour gérer un parc de postes du domaine par WinRM, sans agent. Elle tourne seulement sur le poste d'administration.
 
-![Fiche d'un poste, données fictives](https://raw.githubusercontent.com/N1c-0s/ParcToolkit/captures/2-fiche.png)
+![Fiche d'un poste, données fictives](https://raw.githubusercontent.com/N1c-0s/ParcToolkit/captures/03-fiche-pc.png)
 
 ## Première utilisation
 
@@ -16,13 +16,15 @@ Application Windows pour gérer un parc de postes du domaine par WinRM, sans age
 
 L'exécutable n'est pas signé : SmartScreen peut demander « Informations complémentaires » > « Exécuter quand même ».
 
-## Ce que fait la version 0.2 (V1a + V1b)
+## Ce que fait la version 0.3
 
 | Page | Contenu |
 |---|---|
 | Recherche | Un poste par nom, utilisateur, IP, MAC ou numéro de série ; sinon un appareil du réseau ou un port de switch |
 | Parc | Active Directory, CSV ou saisie ; état, inventaire, alertes ; actions sur les postes cochés ; export CSV |
-| Fiche | Système, matériel, disques, réseau, sécurité, switch et port où il est branché, logiciels, services, processus, historique, note |
+| Relevé du matin | Un bouton : postes allumés (disques, redémarrages, antivirus) et imprimantes, l'encre la plus basse en premier. Rien n'est lu sans clic |
+| Imprimantes | Page d'administration en un clic, encres, compteur, état, en SNMP lecture seule ; ajout par IP ou par le scanner |
+| Fiche | Téléphones, imprimantes et autres appareils : lien, port de switch, emplacement, note. Postes : Système, matériel, disques, réseau, sécurité, switch et port où il est branché, logiciels, services, processus, historique, note |
 | Scanner | nmap : découverte, caméras, téléphones, DHCP pirate, imprimantes… ; appareils nouveaux depuis une référence. Demande [nmap avec Npcap](https://nmap.org/download.html#windows) et, pour les MAC, les droits administrateur |
 | Switchs | Ports, VLAN, PoE, appareil branché, ports libres depuis N jours, en SNMP v2c ou v3 lecture seule ; commandes Cisco prêtes à coller |
 | Maintenance | Erreurs 24 h, fichiers temporaires, spouleur, DISM + SFC, DNS, GPO, message, redémarrage |

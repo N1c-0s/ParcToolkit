@@ -24,7 +24,8 @@ public sealed class SoftwareInfo { public string Name { get; set; } = ""; public
 public sealed class ServiceItem { public string Name { get; set; } = ""; public string Title { get; set; } = ""; public string State { get; set; } = ""; public string Start { get; set; } = ""; public string Account { get; set; } = ""; }
 public sealed class ProcessItem { public int Id { get; set; } public string Name { get; set; } = ""; public double MemoryMB { get; set; } public double CpuSec { get; set; } }
 
-public sealed record Alert(string Kind, string Text);
+/// <param name="Daily">À voir dans le relevé du matin ; les autres points restent dans la fiche.</param>
+public sealed record Alert(string Kind, string Text, bool Daily = true);
 
 public sealed class Inventory
 {
@@ -68,11 +69,11 @@ public sealed class Inventory
             l.Add(new(d.FreeGB < 5 ? "error" : "warn", $"{d.Letter} presque plein : {d.FreeGB:0.#} Go libres"));
         if (!Server && Antivirus.Count > 0 && !Antivirus.Any(a => a.Active)) l.Add(new("error", "Aucun antivirus actif"));
         foreach (var a in Antivirus.Where(a => a.Active && !a.UpToDate)) l.Add(new("warn", $"{a.Name} : signatures anciennes"));
-        if (Os.Contains("Windows 10") && !Os.Contains("LTSC")) l.Add(new("warn", "Windows 10 : support standard terminé le 14/10/2025"));
-        if (Laptop && BitLocker == "Désactivé") l.Add(new("warn", "Portable sans BitLocker actif"));
+        if (Os.Contains("Windows 10") && !Os.Contains("LTSC")) l.Add(new("warn", "Windows 10 : support standard terminé le 14/10/2025", false));
+        if (Laptop && BitLocker == "Désactivé") l.Add(new("warn", "Portable sans BitLocker actif", false));
         if (RebootPending) l.Add(new("warn", "Redémarrage en attente"));
         if (!Server && Day(LastBoot) is DateTime b && (read - b).TotalDays > 30) l.Add(new("warn", $"Pas redémarré depuis {(int)(read - b).TotalDays} jours"));
-        if (Day(LastUpdate) is DateTime u && (read - u).TotalDays > 60) l.Add(new("warn", $"Dernière mise à jour Windows : {u:dd/MM/yyyy}"));
+        if (Day(LastUpdate) is DateTime u && (read - u).TotalDays > 60) l.Add(new("warn", $"Dernière mise à jour Windows : {u:dd/MM/yyyy}", false));
         return l.OrderBy(a => a.Kind == "error" ? 0 : 1).ToList();
     }
 }
@@ -105,6 +106,8 @@ public sealed class Poste : INotifyPropertyChanged
 
     [JsonIgnore] public int AlertCount => Inventory?.Alerts().Count ?? 0;
     [JsonIgnore] public string AlertText => Inventory == null ? "Pas d'inventaire" : AlertCount == 0 ? "Rien à signaler" : Inventory.Alerts()[0].Text + (AlertCount > 1 ? $"  (+{AlertCount - 1})" : "");
+    [JsonIgnore] public List<Alert> DailyAlerts => Inventory?.Alerts().Where(a => a.Daily).ToList() ?? new();
+    [JsonIgnore] public string DailyText => string.Join(" · ", DailyAlerts.Select(a => a.Text));
     [JsonIgnore] public string Model => Inventory?.Model ?? "";
     [JsonIgnore] public string OsText => Inventory == null ? Os : $"{Inventory.Os.Replace("Microsoft ", "")} {Inventory.Release}".Trim();
 

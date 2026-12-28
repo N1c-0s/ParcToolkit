@@ -13,6 +13,8 @@ sealed class FakeSwitch : IDisposable
 {
     readonly UdpClient _udp = new(new IPEndPoint(IPAddress.Loopback, 0));
     readonly Dictionary<int, List<(uint[] Oid, string Text, byte Type, byte[] Data)>> _ctx = new();
+    /// <summary>Ne répond qu'en SNMP v1, comme certaines vieilles imprimantes.</summary>
+    public bool OnlyV1 { get; init; }
     public int Port => ((IPEndPoint)_udp.Client.LocalEndPoint!).Port;
 
     public FakeSwitch(string file)
@@ -45,7 +47,8 @@ sealed class FakeSwitch : IDisposable
             var d = r.Buffer;
             int pos = 0;
             Ber.Enter(d, ref pos, out _);
-            Ber.ReadInt(d, ref pos);
+            var version = Ber.ReadInt(d, ref pos);
+            if (OnlyV1 && version != 0) continue;
             var community = Encoding.UTF8.GetString(Ber.ReadBytes(d, ref pos)).Split('@');
             if (community[0] != "essai") continue;
             var type = Ber.Enter(d, ref pos, out _);
@@ -53,6 +56,7 @@ sealed class FakeSwitch : IDisposable
             Ber.Enter(d, ref pos, out var end);
             var data = _ctx.GetValueOrDefault(community.Length > 1 ? int.Parse(community[1]) : 0) ?? new();
             var vars = new List<byte[]>();
+            var error = 0;
             while (pos < end)
             {
                 Ber.Enter(d, ref pos, out var next);
@@ -65,6 +69,11 @@ sealed class FakeSwitch : IDisposable
                     var hit = data.FirstOrDefault(x => x.Text == oid);
                     vars.Add(hit.Text == null ? Bind(oid, 0x81, Array.Empty<byte>()) : Bind(oid, hit.Type, hit.Data));
                 }
+                else if (type == 0xA1)
+                {
+                    var one = data.SkipWhile(x => Compare(x.Oid, key) <= 0).Take(1).ToList();
+                    if (one.Count == 0) { error = 2; vars.Add(Bind(oid, 0x05, Array.Empty<byte>())); } else vars.Add(Bind(one[0].Text, one[0].Type, one[0].Data));
+                }
                 else
                 {
                     var some = data.SkipWhile(x => Compare(x.Oid, key) <= 0).Take(max).ToList();
@@ -72,8 +81,8 @@ sealed class FakeSwitch : IDisposable
                     if (some.Count < max) vars.Add(Bind(oid, 0x82, Array.Empty<byte>()));
                 }
             }
-            var pdu = Ber.Tlv(0xA2, Ber.Cat(Ber.Int(id), Ber.Int(0), Ber.Int(0), Ber.Tlv(0x30, Ber.Cat(vars.ToArray()))));
-            var msg = Ber.Tlv(0x30, Ber.Cat(Ber.Int(1), Ber.Str(string.Join("@", community)), pdu));
+            var pdu = Ber.Tlv(0xA2, Ber.Cat(Ber.Int(id), Ber.Int(error), Ber.Int(error == 0 ? 0 : 1), Ber.Tlv(0x30, Ber.Cat(vars.ToArray()))));
+            var msg = Ber.Tlv(0x30, Ber.Cat(Ber.Int(version), Ber.Str(string.Join("@", community)), pdu));
             await _udp.SendAsync(msg, r.RemoteEndPoint);
         }
     }

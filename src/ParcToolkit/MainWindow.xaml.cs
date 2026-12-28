@@ -14,6 +14,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using ParcToolkit.Network;
 using ParcToolkit.Services;
 using ParcToolkit.Views;
 
@@ -40,8 +41,10 @@ public partial class MainWindow : Window
         LogList.ItemsSource = _log;
 
         _pages["Parc"] = new ParcPage(this);
+        _pages["Relevé du matin"] = new MorningPage(this);
         _pages["Fiche"] = new FichePage(this);
         _pages["Scanner"] = new ScannerPage(this);
+        _pages["Imprimantes"] = new PrinterPage(this);
         _pages["Switchs"] = new SwitchPage(this);
         _pages["Maintenance"] = new MaintenancePage(this);
         _pages["Journal"] = new JournalPage(this);
@@ -71,6 +74,10 @@ public partial class MainWindow : Window
 
     public void OpenFiche(Poste p) { ((FichePage)_pages["Fiche"]).Show(p); ShowPage("Fiche"); }
 
+    public void OpenDevice(NetDevice d) { ((FichePage)_pages["Fiche"]).Show(d); ShowPage("Fiche"); }
+    public ScannerPage Scanner => (ScannerPage)_pages["Scanner"];
+    public bool IsBusy => _cts != null;
+
     void SearchBox_KeyDown(object sender, KeyEventArgs e) { if (e.Key == Key.Enter) Search(); }
     void Search_Click(object sender, RoutedEventArgs e) => Search();
 
@@ -83,6 +90,7 @@ public partial class MainWindow : Window
         if (hits.Count == 0)
         {
             // Pas un poste : téléphone, caméra, imprimante… vu par le scanner, sinon par un switch.
+            if (Store.Network.Devices.Where(d => d.Matches(q)).ToList() is { Count: 1 } one) { OpenDevice(one[0]); return; }
             if (Store.Network.Devices.Any(d => d.Matches(q))) { ((ScannerPage)_pages["Scanner"]).SetFilter(q); ShowPage("Scanner"); return; }
             if (Store.Network.Ports.Any(p => p.Matches(q))) { ((SwitchPage)_pages["Switchs"]).SetFilter(q); ShowPage("Switchs"); return; }
         }
@@ -114,11 +122,13 @@ public partial class MainWindow : Window
     public List<Poste> Checked => Store.Postes.Where(p => p.Checked).ToList();
 
     /// <summary>Lance une action sur des postes en parallèle. record : l'inscrire au journal.</summary>
-    public async Task RunAsync(string title, string engine, IReadOnlyList<string> computers, object args, bool record, int? throttle = null)
+    /// <returns>true si l'action est allée au bout sans être arrêtée.</returns>
+    public async Task<bool> RunAsync(string title, string engine, IReadOnlyList<string> computers, object args, bool record, int? throttle = null)
     {
-        if (App.Demo) { AddLog(LogLevel.Info, $"Démonstration : « {title} » n'est pas lancé."); return; }
-        if (_cts != null) { MessageBox.Show(this, "Une action est déjà en cours.", "Parc Toolkit"); return; }
-        if (computers.Count == 0) { MessageBox.Show(this, "Cochez au moins un poste dans la page Parc.", "Parc Toolkit"); return; }
+        if (App.Demo) { AddLog(LogLevel.Info, $"Démonstration : « {title} » n'est pas lancé."); return false; }
+        if (_cts != null) { MessageBox.Show(this, "Une action est déjà en cours.", "Parc Toolkit"); return false; }
+        if (computers.Count == 0) { MessageBox.Show(this, "Cochez au moins un poste dans la page Parc.", "Parc Toolkit"); return false; }
+        var complete = false;
         _cts = new CancellationTokenSource();
         CancelButton.IsEnabled = true;
         var done = 0;
@@ -153,7 +163,8 @@ public partial class MainWindow : Window
             // Laisse passer les dernières lignes déjà en file avant de faire le bilan.
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
             foreach (var pc in pending) Record(pc, _cts.IsCancellationRequested ? "ARRÊTÉE" : "ERREUR", "Pas de résultat reçu.");
-            if (_cts.IsCancellationRequested) AddLog(LogLevel.Attention, "Arrêté ici. Une commande déjà reçue par un poste peut s'y terminer.");
+            complete = !_cts.IsCancellationRequested;
+            if (!complete) AddLog(LogLevel.Attention, "Arrêté ici. Une commande déjà reçue par un poste peut s'y terminer.");
         }
         catch (Exception ex) { AddLog(LogLevel.Erreur, ex.Message); }
         finally
@@ -164,6 +175,7 @@ public partial class MainWindow : Window
             BusyText.Text = "";
             try { Store.SaveParc(); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { AddLog(LogLevel.Erreur, "Fiches non enregistrées : " + ex.Message); }
         }
+        return complete;
     }
 
     /// <summary>Travail réseau fait depuis ce PC (nmap, SNMP) : une seule action à la fois, bouton Arrêter actif.</summary>
@@ -188,6 +200,42 @@ public partial class MainWindow : Window
         AddLog(status switch { "OK" => LogLevel.Ok, "ERREUR" => LogLevel.Erreur, _ => LogLevel.Attention }, details);
         Store.AddJournal(new JournalEntry { Time = DateTime.Now, Technician = Store.Settings.Technician, Computer = "Réseau", Action = title, Status = status, Details = details });
         NetworkChanged?.Invoke();
+    }
+
+    /// <summary>Lit des imprimantes en SNMP : encres, compteur, état, et type de page web.</summary>
+    public Task ReadPrintersAsync(IReadOnlyList<NetDevice> printers) => RunLocalAsync(printers.Count == 1 ? $"Relevé de {printers[0].Label}" : "Relevé des imprimantes", async (progress, ct) =>
+    {
+        var community = Store.PrinterCommunity();
+        int done = 0, ok = 0;
+        await Parallel.ForEachAsync(printers, new ParallelOptions { MaxDegreeOfParallelism = 8 }, async (d, _) =>
+        {
+            if (ct.IsCancellationRequested) return;
+            PrinterStatus? s = null;
+            var problem = "";
+            var web = await WebAccess.ProbeAsync(d.Ip);
+            try { s = await Task.Run(() => PrinterReader.Read(d.Ip, community)); }
+            catch (SnmpException e) { problem = e.Message.StartsWith("Pas de réponse") ? web.Length > 0 ? "SNMP désactivé ou community différente" : "Éteinte ou injoignable" : e.Message; }
+            catch (Exception e) { problem = e.Message; }
+            await Dispatcher.InvokeAsync(() =>
+            {
+                if (web.Length > 0) d.Web = web;
+                d.PrinterProblem = problem;
+                if (s != null) { d.Printer = s; d.Seen = s.Read; d.Type = "Imprimante"; ok++; }
+                else AddLog(LogLevel.Attention, problem, d.Label);
+                progress.Report($"{++done} / {printers.Count}");
+            });
+        });
+        return (ok == printers.Count ? "OK" : ok == 0 ? "ERREUR" : "ATTENTION", $"{ok} imprimante(s) lue(s) sur {printers.Count}.");
+    });
+
+    /// <summary>Ouvre la page d'administration d'un appareil, en http ou https selon ce qui répond.</summary>
+    public async Task OpenWebAsync(NetDevice d)
+    {
+        if (App.Demo) { AddLog(LogLevel.Info, $"Démonstration : ouvrirait {(d.Web.Length > 0 ? d.Web : "http")}://{d.Ip}/"); return; }
+        if (!System.Net.IPAddress.TryParse(d.Ip, out var ip)) return;
+        if (d.Web.Length == 0) d.Web = await WebAccess.ProbeAsync(d.Ip);
+        if (d.Web.Length == 0) { AddLog(LogLevel.Attention, $"Pas de page web : ni le port 80 ni le 443 ne répondent sur {d.Ip}.", d.Label); return; }
+        Ui.Open($"{d.Web}://{ip}/");
     }
 
     public void NotifyNetwork() { Store.Network.Refresh(); Store.SaveNetwork(); NetworkChanged?.Invoke(); }
@@ -232,6 +280,12 @@ public partial class MainWindow : Window
                 poste.State = "Prêt";
                 poste.User = poste.Inventory?.User ?? "";
                 poste.Tested = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
+            }
+            else if (kind == "health" && poste.Inventory is { } inv && j.Deserialize<Inventory>() is { } h)
+            {
+                (inv.LastBoot, inv.RebootPending, inv.User, inv.Disks, inv.PhysicalDisks, inv.Antivirus) = (h.LastBoot, h.RebootPending, h.User, h.Disks, h.PhysicalDisks, h.Antivirus);
+                inv.Date = h.Date;
+                poste.State = "Prêt"; poste.User = h.User; poste.Tested = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
             }
             else Data?.Invoke(computer, kind ?? "", j);
             poste.Changed();
@@ -300,15 +354,19 @@ public partial class MainWindow : Window
             using var f = File.Create(Path.Combine(dir, name + ".png"));
             enc.Save(f);
         }
-        await Shot("1-parc");
+        await Shot("01-parc");
+        ShowPage("Relevé du matin"); await Shot("02-releve");
         OpenFiche(Store.Find("PC-COMPTA-04")!);
-        await Shot("2-fiche");
-        ShowPage("Scanner"); await Shot("3-scanner");
-        ShowPage("Switchs"); await Shot("4-switchs");
-        ((SwitchPage)_pages["Switchs"]).ShowSetup(); await Shot("5-snmp");
-        ShowPage("Maintenance"); await Shot("6-maintenance");
-        ShowPage("Journal"); await Shot("7-journal");
-        ShowPage("Réglages"); await Shot("8-reglages");
+        await Shot("03-fiche-pc");
+        OpenDevice(Store.Network.Devices.First(d => d.Type == "Téléphone IP")); await Shot("04-fiche-telephone");
+        OpenDevice(Store.Network.Devices.First(d => d.IsPrinter)); await Shot("05-fiche-imprimante");
+        ShowPage("Imprimantes"); await Shot("06-imprimantes");
+        ShowPage("Scanner"); await Shot("07-scanner");
+        ShowPage("Switchs"); await Shot("08-switchs");
+        ((SwitchPage)_pages["Switchs"]).ShowSetup(); await Shot("09-snmp");
+        ShowPage("Maintenance"); await Shot("10-maintenance");
+        ShowPage("Journal"); await Shot("11-journal");
+        ShowPage("Réglages"); await Shot("12-reglages");
         Application.Current.Shutdown();
     }
 }
