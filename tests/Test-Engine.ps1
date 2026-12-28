@@ -112,6 +112,12 @@ Check 'tâche système jetable' $l { $l[0] -eq 'OK|abc é S-1-5-18' -and -not (G
 $l = Run 'Get-WindowsUpdates' @{} $true
 Check 'recherche des mises à jour : réponse ou erreur claire' $l { ($l -match '\|JSON\|') -or ($l -match '\|ERREUR\|') }
 $l | Select-Object -Last 3 | ForEach-Object { Write-Host "      info : $(([string]$_).Substring(0, [math]::Min(200, ([string]$_).Length)))" }
+$todo = @($(try { (Json $l).Items } catch { }))
+if ($todo.Count) {
+    $l = Run 'Install-WindowsUpdates' @{ Ids = @($todo[0].Id) } $true
+    Check 'installation réelle d''une mise à jour, par WinRM' $l { ($l -match 'Installée : ') -and $l[-1] -notmatch 'DONE\|ERREUR' }
+    $l | Select-Object -Last 3 | ForEach-Object { Write-Host "      info : $(([string]$_).Substring(0, [math]::Min(200, ([string]$_).Length)))" }
+} else { Write-Host 'IGNORÉ installation de mise à jour : rien à installer' }
 Check 'rien ne reste dans Windows' @(Get-ChildItem $env:SystemRoot -Filter 'ParcToolkit-*') { -not (Get-ChildItem $env:SystemRoot -Filter 'ParcToolkit-*') }
 
 $l = Run 'Test-Poste' @{} $false @($me, 'poste-inexistant.invalid')
