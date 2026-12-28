@@ -33,7 +33,7 @@ L'exécutable n'est pas signé : SmartScreen peut demander « Informations compl
 ### États d'un poste
 
 - **Prêt** : WinRM répond et votre compte est accepté.
-- **WinRM fermé** : le poste est allumé et son port 445 est ouvert : PsExec peut activer WinRM.
+- **WinRM fermé** : le poste est allumé et son port 445 ou 139 est ouvert : PsExec peut activer WinRM.
 - **Ping seulement** : l'adresse répond, mais rien d'autre. Pare-feu fermé, ou DNS périmé qui désigne un autre appareil. PsExec ne marchera pas : passer par la GPO.
 - **Accès refusé** : WinRM répond, mais la lecture échoue avec ce compte.
 - **Hors ligne** / **Inconnu du DNS**.

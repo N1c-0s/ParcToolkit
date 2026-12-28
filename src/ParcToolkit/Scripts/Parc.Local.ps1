@@ -11,6 +11,12 @@ function Test-TcpPort([string]$Name, [int]$Port, [int]$TimeoutMs = 1500) {
     } catch { return $false } finally { $client.Close() }
 }
 
+function Get-SmbPort([string]$Name, [int]$TimeoutMs = 1500) {
+    # PsExec passe par le partage de fichiers : port 445, ou 139 (NetBIOS) que Windows essaie aussi.
+    foreach ($port in 445, 139) { if (Test-TcpPort $Name $port $TimeoutMs) { return $port } }
+    return 0
+}
+
 function Get-AdComputers($Computer, $A) {
     'INFO|Lecture des ordinateurs dans l''Active Directory...'
     $s = [adsisearcher]'(&(objectCategory=computer)(!(userAccountControl:1.2.840.113556.1.4.803:=2)))'
@@ -57,7 +63,7 @@ function Test-Poste($Computer, $A) {
         } else {
             try { $ping = (New-Object System.Net.NetworkInformation.Ping).Send($Computer, 800).Status -eq 'Success' } catch { }
             # Une réponse au ping seul ne prouve pas que c'est ce poste : le DNS peut donner une adresse reprise par un autre appareil.
-            if (Test-TcpPort $Computer 445) { $state = 'WinRM fermé' } elseif ($ping) { $state = 'Ping seulement' }
+            if (Get-SmbPort $Computer) { $state = 'WinRM fermé' } elseif ($ping) { $state = 'Ping seulement' }
         }
     }
     'JSON|' + (ConvertTo-Json -InputObject ([pscustomobject]@{ Kind = 'test'; State = $state; Ip = $ip; User = $user }) -Compress)
@@ -112,14 +118,15 @@ function Set-WinRmState($Computer, $A, [string]$Mode) {
     foreach ($x in $addr) {
         if ($x -notmatch '^\d{1,3}(\.\d{1,3}){3}(/\d{1,2})?$') { "ERREUR|Adresse d'administration invalide : $x"; return }
     }
-    if (-not (Test-TcpPort $Computer 445 3000)) {
+    $port = Get-SmbPort $Computer 3000
+    if (-not $port) {
         $alive = $false
         try { $alive = (New-Object System.Net.NetworkInformation.Ping).Send($Computer, 800).Status -eq 'Success' } catch { }
-        if ($alive) { 'ERREUR|L''adresse répond au ping, mais le port 445 est fermé : soit le pare-feu du poste le bloque, soit le DNS est périmé et cette adresse appartient à un autre appareil. PsExec ne peut pas se connecter.' }
-        else { 'ERREUR|Poste éteint ou injoignable : aucune réponse au ping ni sur le port 445.' }
+        if ($alive) { 'ERREUR|L''adresse répond au ping, mais les ports 445 et 139 sont fermés : soit le pare-feu du poste (Windows ou antivirus) les bloque, soit le DNS est périmé et cette adresse appartient à un autre appareil. PsExec ne peut pas se connecter.' }
+        else { 'ERREUR|Poste éteint ou injoignable : aucune réponse au ping ni sur les ports 445 et 139.' }
         return
     }
-    'INFO|Connexion par PsExec...'
+    "INFO|Connexion par PsExec (port $port)..."
     $r = Invoke-PsExec $Computer $A.PsExec (Get-WinRmScript $Mode $addr)
     if ($r.Out) { "INFO|$($r.Out)" }
     if ($r.Code -eq 3 -and $Mode -eq 'Disable') { 'ATTENTION|Ce poste est un serveur : WinRM n''a pas été désactivé.'; return }
