@@ -53,10 +53,14 @@ public partial class MainWindow : Window
         _pages["Caméras"] = new DevicePage(this, "Caméras", new[] { "Caméra IP" }, "caméra", false, true, ("Chercher sur le réseau", "Détecter les caméras IP et NVR"), ("Chercher en ONVIF", "Caméras ONVIF (WS-Discovery, broadcast)"));
         _pages["Bornes Wi-Fi"] = new DevicePage(this, "Bornes Wi-Fi", new[] { "Borne Wi-Fi" }, "borne Wi-Fi", false, false, ("Chercher sur le réseau", "Détecter les bornes Wi-Fi"));
         _pages["Switchs"] = new SwitchPage(this);
+        _pages["Logiciels"] = new SoftwarePage(this);
+        _pages["Scripts"] = new ScriptPage(this);
+        _pages["Rapport"] = new ReportPage(this);
         _pages["Maintenance"] = new MaintenancePage(this);
         _pages["Journal"] = new JournalPage(this);
         _pages["Réglages"] = new SettingsPage(this);
-        foreach (var n in _pages.Keys) Nav.Items.Add(new ListBoxItem { Content = n, Tag = n });
+        foreach (var n in new[] { "Parc", "Relevé du matin", "Fiche", "Logiciels", "Maintenance", "Scripts", "-", "Scanner", "Imprimantes", "Téléphones IP", "Caméras", "Bornes Wi-Fi", "Switchs", "-", "Rapport", "Journal", "Réglages" })
+            Nav.Items.Add(n == "-" ? new ListBoxItem { IsEnabled = false, Focusable = false } : new ListBoxItem { Content = n, Tag = n });
         Nav.SelectedIndex = 0;
 
         foreach (var p in Store.Problems) AddLog(LogLevel.Attention, p);
@@ -130,7 +134,7 @@ public partial class MainWindow : Window
 
     /// <summary>Lance une action sur des postes en parallèle. record : l'inscrire au journal.</summary>
     /// <returns>true si l'action est allée au bout sans être arrêtée.</returns>
-    public async Task<bool> RunAsync(string title, string engine, IReadOnlyList<string> computers, object args, bool record, int? throttle = null)
+    public async Task<bool> RunAsync(string title, string engine, IReadOnlyList<string> computers, object args, bool record, int? throttle = null, IReadOnlyList<string>? files = null, int? minutes = null)
     {
         if (App.Demo) { AddLog(LogLevel.Info, $"Démonstration : « {title} » n'est pas lancé."); return false; }
         if (_cts != null) { MessageBox.Show(this, "Une action est déjà en cours.", "Parc Toolkit"); return false; }
@@ -184,7 +188,7 @@ public partial class MainWindow : Window
         }
         try
         {
-            await Engine.RunAsync(engine, computers, args, throttle ?? Store.Settings.Throttle, psexec, l => Dispatcher.BeginInvoke(() => OnLine(l)), _cts.Token);
+            await Engine.RunAsync(engine, computers, args, throttle ?? Store.Settings.Throttle, psexec, files ?? Array.Empty<string>(), minutes ?? Engine.MinutesFor(engine), l => Dispatcher.BeginInvoke(() => OnLine(l)), _cts.Token);
             // Laisse passer les dernières lignes déjà en file avant de faire le bilan.
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
             Store.RefreshSameIp();
@@ -323,6 +327,29 @@ public partial class MainWindow : Window
         catch (System.ComponentModel.Win32Exception ex) { AddLog(LogLevel.Erreur, "AnyDesk : " + ex.Message, p.Name); }
     }
 
+    /// <summary>Copie un installateur sur les postes, vérifie son empreinte, le lance sans fenêtre, puis nettoie.</summary>
+    public async Task DeployAsync(IReadOnlyList<Poste> l)
+    {
+        if (l.Count == 0) { MessageBox.Show(this, "Cochez au moins un poste dans la page Parc.", "Parc Toolkit"); return; }
+        if (DeployDialog.Ask(this, l) is not { } o) return;
+        var names = (o.FirstOnly ? l.Take(1) : l).Select(p => p.Name).ToList();
+        var main = Path.GetFileName(o.Files[0]);
+        string hash;
+        try { using var s = File.OpenRead(o.Files[0]); hash = Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(s)); }
+        catch (IOException ex) { AddLog(LogLevel.Erreur, ex.Message); return; }
+        if (await RunAsync("Installer " + main, "Install-Package", names, new { Folder = @"%SystemRoot%\@@DOSSIER@@", File = main, o.Arguments, Sha256 = hash }, true, 4, o.Files) && o.Refresh)
+            await RunAsync("Inventaire", "Get-Inventory", names, new { }, false);
+    }
+
+    public async Task UninstallAsync(string software, string version, IReadOnlyList<string> postes)
+    {
+        var extra = InputDialog.Ask(this, "Désinstaller " + software, "Options silencieuses, seulement si le programme en a besoin (souvent /S ou /VERYSILENT). Sinon, laissez vide.", "");
+        if (extra == null) return;
+        if (ConfirmDialog.Ask(this, "Désinstaller " + software, (version.Length > 0 ? $"Version {version}. " : "Toutes les versions de ce programme. ") + "Il sera retiré pour tous les utilisateurs du poste, sans fenêtre ni avertissement. S'il est ouvert, il peut se fermer.", postes.ToList(), true) is not { } names) return;
+        if (await RunAsync("Désinstaller " + software, "Uninstall-Software", names, new { Name = software, Version = version, Arguments = extra.Trim() }, true, 6))
+            await RunAsync("Inventaire", "Get-Inventory", names, new { }, false);
+    }
+
     public async Task SetRemoteDesktopAsync(IReadOnlyList<Poste> l, bool enable)
     {
         var addr = (Store.Settings.AdminAddresses ?? "").Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries);
@@ -424,6 +451,12 @@ public partial class MainWindow : Window
                 inv.Date = h.Date;
                 poste.State = "Prêt"; poste.User = h.User; poste.Tested = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
             }
+            else if (kind == "updates")
+            {
+                poste.PendingUpdates = j.GetProperty("Items").GetArrayLength();
+                poste.UpdatesRead = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
+                Data?.Invoke(computer, kind, j);
+            }
             else Data?.Invoke(computer, kind ?? "", j);
             poste.Changed();
         }
@@ -431,8 +464,10 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Action du catalogue : questions, confirmation avec la liste des postes, exécution.</summary>
-    public async Task RunActionAsync(ActionDef a, IReadOnlyList<Poste> postes)
+    /// <param name="sid">Utilisateur visé par une action Office ; « connecte » = celui dont la session est ouverte.</param>
+    public async Task RunActionAsync(ActionDef a, IReadOnlyList<Poste> postes, string sid = "connecte", string userName = "l'utilisateur connecté")
     {
+        if (a.Single && postes.Count > 1) { MessageBox.Show(this, $"« {a.Title} » se lance sur un seul poste à la fois.", "Parc Toolkit"); return; }
         if (postes.Count == 0) { MessageBox.Show(this, "Cochez au moins un poste dans la page Parc.", "Parc Toolkit"); return; }
         var args = new Dictionary<string, object>(a.Args);
         foreach (var i in a.Inputs)
@@ -451,11 +486,12 @@ public partial class MainWindow : Window
         if (a.Confirm != null)
         {
             var effect = a.Confirm;
+            if (a.NeedsUser) effect += $"\n\nUtilisateur visé : {userName}.";
             foreach (var (k, v) in args) effect = effect.Replace("{" + k + "}", v.ToString());
             if (ConfirmDialog.Ask(this, a.Title, effect, names, a.Danger) is not { } chosen) return;
             names = chosen;
         }
-        await RunAsync(a.Title, a.Engine, names, args, true);
+        await RunAsync(a.Title, a.Engine, names, a.Office ? new { Sid = a.NeedsUser ? sid : "", Args = args } : args, true);
     }
 
     public Task TestAsync(IReadOnlyList<Poste> l) => RunAsync("Test de connexion", "Test-Poste", l.Select(p => p.Name).ToList(), new { }, false, 24);
@@ -501,6 +537,12 @@ public partial class MainWindow : Window
         ShowPage("Relevé du matin"); await Shot("02-releve");
         OpenFiche(Store.Find("PC-COMPTA-04")!);
         await Shot("03-fiche-pc");
+        ((FichePage)_pages["Fiche"]).ShowTab(1); await Shot("17-fiche-office");
+        ((FichePage)_pages["Fiche"]).ShowTab(0);
+        ShowPage("Logiciels"); await Shot("18-logiciels");
+        ShowPage("Scripts"); await Shot("19-scripts");
+        ShowPage("Rapport"); await Shot("20-rapport");
+        File.WriteAllText(Path.Combine(dir, "rapport.html"), ReportBuilder.Build(Store, new ReportOptions()));
         OpenDevice(Store.Network.Devices.First(d => d.Type == "Téléphone IP")); await Shot("04-fiche-telephone");
         OpenDevice(Store.Network.Devices.First(d => d.IsPrinter)); await Shot("05-fiche-imprimante");
         ShowPage("Imprimantes"); await Shot("06-imprimantes");

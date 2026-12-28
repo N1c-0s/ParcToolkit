@@ -23,6 +23,9 @@ public sealed class FichePage : UserControl
     int _tab;
     List<ServiceItem> _services = new();
     List<ProcessItem> _processes = new();
+    List<UpdateItem> _updates = new();
+    readonly List<(string Name, string Sid)> _users = new();
+    int _user;
 
     public FichePage(MainWindow main)
     {
@@ -33,6 +36,13 @@ public sealed class FichePage : UserControl
         {
             if (_p == null || !pc.Equals(_p.Name, StringComparison.OrdinalIgnoreCase)) return;
             if (kind == "services") _services = j.GetProperty("Items").Deserialize<List<ServiceItem>>() ?? new();
+            if (kind == "updates") _updates = j.GetProperty("Items").Deserialize<List<UpdateItem>>() ?? new();
+            if (kind == "profiles")
+            {
+                _users.Clear(); _user = 0;
+                foreach (var u in j.GetProperty("Profiles").EnumerateArray())
+                    _users.Add(($"{u.GetProperty("Name").GetString()} ({(u.GetProperty("Loaded").GetBoolean() ? "session ouverte" : "session fermée")})", u.GetProperty("Sid").GetString() ?? ""));
+            }
             if (kind == "processes") _processes = j.GetProperty("Items").Deserialize<List<ProcessItem>>() ?? new();
         };
         Build();
@@ -40,7 +50,7 @@ public sealed class FichePage : UserControl
 
     public void Show(NetDevice d) { _d = d; Build(); }
 
-    public void Show(Poste p) { _d = null; if (_p != p) { _p = p; _tab = 0; _services = new(); _processes = new(); } Build(); }
+    public void Show(Poste p) { _d = null; if (_p != p) { _p = p; _tab = 0; _services = new(); _processes = new(); _updates = new(); _users.Clear(); _user = 0; } Build(); }
 
     void Build()
     {
@@ -86,9 +96,11 @@ public sealed class FichePage : UserControl
         var tabs = new TabControl { Background = System.Windows.Media.Brushes.White, BorderBrush = Ui.Line };
         void Tab(string h, Func<UIElement> c) => tabs.Items.Add(new TabItem { Header = h, Padding = new Thickness(12, 6, 12, 6), Content = c() });
         Tab("Résumé", () => Summary(p));
+        Tab("Office", () => OfficeTab(p));
         Tab($"Logiciels ({p.Inventory?.Software.Count ?? 0})", () => Software(p));
         Tab("Services", () => Services(p));
         Tab("Processus", () => Processes(p));
+        Tab("Mises à jour" + (p.PendingUpdates > 0 ? $" ({p.PendingUpdates})" : ""), () => Updates(p));
         Tab("Historique", () => History(p));
         tabs.SelectedIndex = _tab;
         tabs.SelectionChanged += (_, e) => { if (e.OriginalSource == tabs) _tab = tabs.SelectedIndex; };
@@ -264,7 +276,7 @@ public sealed class FichePage : UserControl
         if (i == null) wrap.Children.Add(Ui.Card(Ui.Stack(8, Ui.H2("Pas encore d'inventaire"), Ui.Body(p.State == "Prêt" || p.State == "Non testé" ? "Cliquez sur « Actualiser » pour le lire." : "Il faut d'abord que le poste réponde par WinRM.")), margin: new Thickness(0, 0, 12, 12)));
         else
         {
-            Card("Windows", ("Système", i.Os), ("Version", $"{i.Release} (build {i.Build})"), ("Installé le", i.Installed), ("Démarré le", i.LastBoot), ("Mise à jour", i.LastUpdate), ("Office", i.OfficeVersion.Length > 0 ? $"{i.Office} {i.OfficeVersion}" : ""));
+            Card("Windows", ("Système", i.Os), ("Version", $"{i.Release} (build {i.Build})"), ("Installé le", i.Installed), ("Démarré le", i.LastBoot), ("Mise à jour", i.LastUpdate), ("En attente", p.PendingUpdates is { } n ? $"{n} mise(s) à jour, vu le {p.UpdatesRead}" : ""), ("Office", i.OfficeVersion.Length > 0 ? $"{i.Office} {i.OfficeVersion}" : ""));
             Card("Matériel", ("Modèle", $"{i.Manufacturer} {i.Model}"), ("N° de série", i.Serial), ("BIOS", i.Bios), ("Processeur", i.Cpu), ("Mémoire", $"{i.RamGB:0.#} Go"), ("Type", i.Server ? "Serveur" : i.Laptop ? "Portable" : "Fixe"));
             Card("Disques", i.Disks.Select(d => (d.Letter, (string?)$"{d.FreeGB:0.#} Go libres sur {d.SizeGB:0.#} Go")).Concat(i.PhysicalDisks.Select(d => (d.Media.Length > 0 ? d.Media : "Disque", (string?)$"{d.Name} : {(d.Health == "Healthy" ? "sain" : d.Health)}"))).ToArray());
             foreach (var n in i.Networks) Card("Réseau", ("Carte", n.Name), ("MAC", n.Mac), ("IP", n.Ip), ("Passerelle", n.Gateway), ("DHCP", n.Dhcp ? "Oui" : "Non, adresse fixe"));
@@ -299,7 +311,60 @@ public sealed class FichePage : UserControl
         return d;
     }
 
-    UIElement Software(Poste p) => Table(p.Inventory?.Software ?? new(), s => s.Name + " " + s.Publisher, new[] { ("Logiciel", "Name", 2.0), ("Version", "Version", 1.0), ("Éditeur", "Publisher", 1.2) });
+    UIElement Software(Poste p) => Table(p.Inventory?.Software ?? new(), s => s.Name + " " + s.Publisher, new[] { ("Logiciel", "Name", 2.0), ("Version", "Version", 1.0), ("Éditeur", "Publisher", 1.2) },
+        bar: sel => new UIElement[] { Ui.Button("Désinstaller", async () => { if (sel() is { } s) await _main.UninstallAsync(s.Name, s.Version, new[] { p.Name }); else MessageBox.Show(_main, "Choisissez un logiciel dans la liste.", "Parc Toolkit"); }), Ui.Button("Installer…", async () => await _main.DeployAsync(new[] { p })) });
+
+    public void ShowTab(int i) { _tab = i; Build(); }
+
+    UIElement OfficeTab(Poste p)
+    {
+        var who = Ui.Named(new ComboBox { Width = 330, Margin = new Thickness(0, 0, 8, 0) }, "Utilisateur visé");
+        who.Items.Add("Utilisateur connecté" + (p.User.Length > 0 ? $" ({p.User})" : ""));
+        foreach (var u in _users) who.Items.Add(u.Name);
+        who.SelectedIndex = Math.Min(_user, who.Items.Count - 1);
+        who.SelectionChanged += (_, _) => _user = who.SelectedIndex;
+        var root = new StackPanel { Margin = new Thickness(14) };
+        root.Children.Add(new WrapPanel { Children = { Ui.Label("Utilisateur"), who, Ui.Button("Lire les utilisateurs du poste", async () => await _main.RunAsync("Utilisateurs", "Get-ProfilesJson", new[] { p.Name }, new { Sid = "", Args = new { } }, false)) } });
+        var note = Ui.Small("Les corrections sont sauvegardées sur le poste avant d'être appliquées. Ce qui doit s'ouvrir à l'écran de l'utilisateur, comme Outlook en mode sans échec, se fait avec AnyDesk.");
+        note.Margin = new Thickness(0, 8, 0, 4);
+        root.Children.Add(note);
+        foreach (var g in Catalog.Office.GroupBy(a => a.Group))
+        {
+            var h = Ui.H2(g.Key.Replace("Office : ", "") is var t ? char.ToUpper(t[0]) + t[1..] : "");
+            h.Margin = new Thickness(0, 12, 0, 6);
+            root.Children.Add(h);
+            var wrap = new WrapPanel();
+            foreach (var a in g)
+            {
+                var b = Ui.Button(a.Title, async () =>
+                {
+                    var i = who.SelectedIndex;
+                    await _main.RunActionAsync(a, new[] { p }, i <= 0 ? "connecte" : _users[i - 1].Sid, i <= 0 ? (p.User.Length > 0 ? p.User + ", connecté au dernier relevé" : "l'utilisateur connecté") : _users[i - 1].Name);
+                }, a.Danger ? "Danger" : null);
+                b.Margin = new Thickness(0, 0, 8, 8);
+                b.ToolTip = a.Description;
+                wrap.Children.Add(b);
+            }
+            root.Children.Add(wrap);
+        }
+        return Ui.Scroll(root);
+    }
+
+    UIElement Updates(Poste p) => Table(_updates, u => u.Title + " " + u.Kb, new[] { ("Mise à jour", "Title", 3.0), ("KB", "Kb", 0.8), ("Importance", "Severity", 0.7), ("Catégorie", "Category", 1.0), ("Taille max (Mo)", "SizeMB", 0.7) },
+        bar: sel =>
+        {
+            async Task Install(string[] ids, string what)
+            {
+                if (ConfirmDialog.Ask(_main, "Installer " + what, "Téléchargement puis installation. Cela peut dépasser une heure et ralentir le poste. Pas de redémarrage automatique.", new() { p.Name }, false) == null) return;
+                if (await _main.RunAsync("Installer " + what, "Install-WindowsUpdates", new[] { p.Name }, new { Ids = ids }, true)) await Search();
+            }
+            Task<bool> Search() => _main.RunAsync("Recherche des mises à jour", "Get-WindowsUpdates", new[] { p.Name }, new { }, false);
+            return new UIElement[] {
+                Ui.Button("Chercher", async () => await Search(), "Primary"),
+                Ui.Button("Installer la ligne choisie", async () => { if (sel() is { } u) await Install(new[] { u.Id }, u.Kb.Length > 0 ? u.Kb : "la mise à jour choisie"); else MessageBox.Show(_main, "Choisissez une mise à jour dans la liste.", "Parc Toolkit"); }),
+                Ui.Button("Tout installer", async () => await Install(Array.Empty<string>(), "toutes les mises à jour")),
+                Ui.Label(p.PendingUpdates == null ? "Jamais cherché" : $"{p.PendingUpdates} en attente au {p.UpdatesRead}") };
+        });
 
     UIElement History(Poste p) => Table(_main.Store.Journal.Where(j => j.Computer.Equals(p.Name, StringComparison.OrdinalIgnoreCase)).ToList(), j => j.Action + " " + j.Details,
         new[] { ("Date", "TimeText", 0.8), ("Action", "Action", 1.1), ("Résultat", "Status", 0.6), ("Détail", "Details", 2.2), ("Technicien", "Technician", 0.8) });

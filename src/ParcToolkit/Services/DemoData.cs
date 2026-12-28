@@ -35,6 +35,7 @@ static class DemoData
         c.Inventory = Inv("Portable 5440", true, "Windows 10 Professionnel", "22H2", 8.4, "02:00:5E:00:00:34", "192.0.2.34", @"EXEMPLE\c.leroy", 47);
         c.Inventory.RemoteDesktop = new() { Enabled = true, Nla = true, Port = 3389, Supported = true }; c.RdpOpen = false;
         c.AnyDesk = new() { Id = "123456789", Version = "9.0.0", Running = true };
+        c.PendingUpdates = 4; c.UpdatesRead = now.ToString("yyyy-MM-dd HH:mm");
         c.Inventory.RebootPending = true; c.Note = "Double écran. À remplacer en 2027."; c.Checked = true;
         Add("PC-ATELIER-02", "WinRM fermé", "192.0.2.42", "", "Windows 11 Professionnel", "Atelier").Checked = true;
         Add("PC-DIRECTION-01", "Accès refusé", "192.0.2.11", "", "Windows 11 Professionnel", "Direction");

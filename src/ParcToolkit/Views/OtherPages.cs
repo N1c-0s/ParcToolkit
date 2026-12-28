@@ -24,7 +24,7 @@ public sealed class MaintenancePage : UserControl
         main.Store.Postes.CollectionChanged += (_, _) => Update();
         Update();
         var root = Ui.Stack(8, Ui.H1("Maintenance"), target);
-        foreach (var g in Catalog.All.GroupBy(a => a.Group))
+        foreach (var g in Catalog.All.Concat(Catalog.Office.Where(a => !a.Single)).GroupBy(a => a.Group))
         {
             var h = Ui.H2(g.Key);
             h.Margin = new Thickness(0, 16, 0, 8);
@@ -38,7 +38,7 @@ public sealed class MaintenancePage : UserControl
                 var body = new DockPanel();
                 DockPanel.SetDock(run, Dock.Bottom);
                 body.Children.Add(run);
-                body.Children.Add(Ui.Stack(4, new TextBlock { Text = a.Title, FontWeight = FontWeights.SemiBold, FontSize = 15, TextWrapping = TextWrapping.Wrap }, Ui.Small(a.Description), Ui.Badge(a.Confirm == null ? "lecture seule" : "avec confirmation", a.Confirm == null ? "ok" : "neutral")));
+                body.Children.Add(Ui.Stack(4, new TextBlock { Text = a.Title, FontWeight = FontWeights.SemiBold, FontSize = 15, TextWrapping = TextWrapping.Wrap }, Ui.Small(a.Description), Ui.Badge(a.Confirm == null ? "lecture seule" : a.NeedsUser ? "utilisateur connecté" : "avec confirmation", a.Confirm == null ? "ok" : "neutral")));
                 var c = Ui.Card(body, margin: new Thickness(0, 0, 12, 12));
                 c.Width = 320; c.Height = 158;
                 wrap.Children.Add(c);

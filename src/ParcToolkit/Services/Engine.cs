@@ -16,10 +16,17 @@ public static class Engine
 {
     public static string PowerShellExe => Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
 
-    public static async Task RunAsync(string action, IReadOnlyCollection<string> computers, object args, int throttle, string psexec, Action<EngineLine> onLine, CancellationToken ct)
+    /// <summary>Temps laissé à une action passée par PsExec, en minutes.</summary>
+    public static int MinutesFor(string engine) => engine switch
+    {
+        "Install-WindowsUpdates" => 180, "Start-OfficeRepair" => 120, "Remove-OfficeComplete" or "Repair-WindowsFiles" => 90,
+        "Install-Package" or "Uninstall-Software" => 60, "Get-WindowsUpdates" => 20, _ => 6,
+    };
+
+    public static async Task RunAsync(string action, IReadOnlyCollection<string> computers, object args, int throttle, string psexec, IReadOnlyList<string> files, int minutes, Action<EngineLine> onLine, CancellationToken ct)
     {
         var request = Path.Combine(Path.GetTempPath(), $"parctoolkit-{Guid.NewGuid():N}.json");
-        await File.WriteAllTextAsync(request, JsonSerializer.Serialize(new { Action = action, Computers = computers, Args = args, Throttle = throttle, ForceRemote = false, PsExec = psexec, ForcePsExec = false }), new UTF8Encoding(false), ct);
+        await File.WriteAllTextAsync(request, JsonSerializer.Serialize(new { Action = action, Computers = computers, Args = args, Throttle = throttle, ForceRemote = false, PsExec = psexec, ForcePsExec = false, Files = files, Minutes = minutes }), new UTF8Encoding(false), ct);
         try
         {
             var psi = new ProcessStartInfo(PowerShellExe)

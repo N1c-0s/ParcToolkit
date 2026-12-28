@@ -23,6 +23,7 @@ public sealed class AntivirusInfo { public string Name { get; set; } = ""; publi
 public sealed class RemoteDesktopInfo { public bool Enabled { get; set; } public bool ByPolicy { get; set; } public bool Nla { get; set; } public int Port { get; set; } public bool Supported { get; set; } }
 public sealed class AnyDeskInfo { public string Id { get; set; } = ""; public string Alias { get; set; } = ""; public string Version { get; set; } = ""; public bool Portable { get; set; } public bool Running { get; set; } }
 public sealed class SoftwareInfo { public string Name { get; set; } = ""; public string Version { get; set; } = ""; public string Publisher { get; set; } = ""; }
+public sealed class UpdateItem { public string Id { get; set; } = ""; public string Title { get; set; } = ""; public string Kb { get; set; } = ""; public double SizeMB { get; set; } public string Severity { get; set; } = ""; public string Category { get; set; } = ""; }
 public sealed class ServiceItem { public string Name { get; set; } = ""; public string Title { get; set; } = ""; public string State { get; set; } = ""; public string Start { get; set; } = ""; public string Account { get; set; } = ""; }
 public sealed class ProcessItem { public int Id { get; set; } public string Name { get; set; } = ""; public double MemoryMB { get; set; } public double CpuSec { get; set; } }
 
@@ -100,6 +101,9 @@ public sealed class Poste : INotifyPropertyChanged
     public Inventory? Inventory { get; set; }
     /// <summary>Port 3389 joignable depuis ce PC au dernier test ; null si non testé.</summary>
     public bool? RdpOpen { get; set; }
+    /// <summary>Mises à jour Windows en attente à la dernière recherche ; null si jamais cherché.</summary>
+    public int? PendingUpdates { get; set; }
+    public string UpdatesRead { get; set; } = "";
     /// <summary>Lu par l'inventaire, ou directement par C$.</summary>
     public AnyDeskInfo? AnyDesk { get; set; }
 
