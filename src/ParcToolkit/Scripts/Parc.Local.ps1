@@ -114,7 +114,7 @@ function Invoke-PsExec([string]$Computer, [string]$PsExec, [string]$Script, [int
     [pscustomobject]@{ Code = $p.ExitCode; Out = ([string]$out.Result).Trim(); Err = ([string]$err.Result).Trim() }
 }
 
-function Invoke-CoreByPsExec([string]$Computer, [string]$PsExec, [string]$Core, [string]$Action, [string]$ArgsJson) {
+function Invoke-CoreByPsExec([string]$Computer, [string]$PsExec, [string]$Core, [string]$Action, [string]$ArgsJson, [int]$Minutes = 6) {
     $name = 'ParcToolkit-' + [guid]::NewGuid().ToString('N')
     $dir = "\\$Computer\ADMIN$\$name"
     # Dossier fermé dès sa création : seuls SYSTEM et les administrateurs y ont accès, car son contenu est exécuté en SYSTEM.
@@ -135,12 +135,43 @@ try {
 } finally { $w.Close() }
 '@
         $script = $script.Replace('__NAME__', $name).Replace('__ACTION__', ($Action -replace '[^A-Za-z-]', ''))
-        $r = Invoke-PsExec $Computer $PsExec $script $(if ($Action -eq 'Repair-WindowsFiles') { 90 } else { 6 })
+        $r = Invoke-PsExec $Computer $PsExec $script $Minutes
         if (Test-Path -LiteralPath "$dir\out.txt") { [System.IO.File]::ReadAllLines("$dir\out.txt", $utf8) }
         else { "ERREUR|PsExec a terminé avec le code $($r.Code), sans résultat. $($r.Err)" }
     } finally {
         try { [System.IO.Directory]::Delete($dir, $true) } catch { "ATTENTION|Dossier temporaire à supprimer sur le poste : C:\Windows\$name" }
     }
+}
+
+function Send-Payload([string]$Computer, [string[]]$Files, $Session) {
+    # Dossier réservé aux administrateurs, supprimé après l'action.
+    $name = 'ParcToolkit-' + [guid]::NewGuid().ToString('N')
+    $sddl = 'D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'
+    if ($Computer -eq '.') { $dir = Join-Path $env:SystemRoot $name }
+    elseif (Get-SmbPort $Computer 3000) { $dir = "\\$Computer\ADMIN$\$name" }
+    elseif ($Session) {
+        Invoke-Command -Session $Session -ScriptBlock { param($n, $s) $a = New-Object System.Security.AccessControl.DirectorySecurity; $a.SetSecurityDescriptorSddlForm($s); [void][System.IO.Directory]::CreateDirectory((Join-Path $env:SystemRoot $n), $a) } -ArgumentList $name, $sddl -ErrorAction Stop
+        $root = Invoke-Command -Session $Session -ScriptBlock { $env:SystemRoot }
+        foreach ($f in $Files) { Copy-Item -ToSession $Session -LiteralPath $f -Destination "$root\$name\" -ErrorAction Stop }
+        return [pscustomobject]@{ Name = $name; Dir = $null }
+    } else { throw 'Copie impossible : partage de fichiers fermé (445 et 139).' }
+    $acl = New-Object System.Security.AccessControl.DirectorySecurity
+    $acl.SetSecurityDescriptorSddlForm($sddl)
+    [void][System.IO.Directory]::CreateDirectory($dir, $acl)
+    try { foreach ($f in $Files) { [System.IO.File]::Copy($f, (Join-Path $dir ([System.IO.Path]::GetFileName($f)))) } }
+    catch { [System.IO.Directory]::Delete($dir, $true); throw }
+    return [pscustomobject]@{ Name = $name; Dir = $dir }
+}
+
+function Remove-Payload($Payload, $Session) {
+    for ($i = 0; $i -lt 5; $i++) {
+        try {
+            if ($Payload.Dir) { [System.IO.Directory]::Delete($Payload.Dir, $true) }
+            else { Invoke-Command -Session $Session -ScriptBlock { param($n) [System.IO.Directory]::Delete((Join-Path $env:SystemRoot $n), $true) } -ArgumentList $Payload.Name -ErrorAction Stop }
+            return
+        } catch { Start-Sleep -Seconds 2 }
+    }
+    "ATTENTION|Dossier temporaire à supprimer sur le poste : C:\Windows\$($Payload.Name)"
 }
 
 function Set-WinRmState($Computer, $A, [string]$Mode) {

@@ -190,15 +190,18 @@ function Show-RecentErrors($A) {
     }
 }
 
-function Clear-TempFiles($A) {
-    $days = [math]::Max(1, [int]$A.Days)
-    $simulate = [bool]$A.Simulate
-    $limit = (Get-Date).AddDays(-$days)
-    $roots = @("$env:SystemRoot\Temp")
-    $roots += @(Get-CimInstance Win32_UserProfile -Filter 'Special=FALSE' | ForEach-Object { Join-Path $_.LocalPath 'AppData\Local\Temp' })
+function New-AdminFolder([string]$Path) {
+    # Réservé à SYSTEM et aux administrateurs dès sa création.
+    if (Test-Path -LiteralPath $Path) { return }
+    $acl = New-Object System.Security.AccessControl.DirectorySecurity
+    $acl.SetSecurityDescriptorSddlForm('D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')
+    [void][System.IO.Directory]::CreateDirectory($Path, $acl)
+}
+
+function Remove-OldFiles([string[]]$Roots, [datetime]$Limit, [bool]$Simulate) {
     $link = [System.IO.FileAttributes]::ReparsePoint
     $count = 0; $bytes = [long]0; $kept = 0
-    foreach ($root in $roots) {
+    foreach ($root in $Roots) {
         $dir = New-Object System.IO.DirectoryInfo $root
         if (-not $dir.Exists -or ($dir.Attributes -band $link)) { continue }
         $stack = New-Object System.Collections.Stack
@@ -207,19 +210,183 @@ function Clear-TempFiles($A) {
             $d = $stack.Pop()
             try { $entries = @($d.GetFileSystemInfos()) } catch { continue }
             foreach ($e in $entries) {
-                # Les liens ne sont jamais suivis : ils pourraient mener hors du dossier temporaire.
+                # Les liens ne sont jamais suivis : ils pourraient mener hors du dossier.
                 if ($e.Attributes -band $link) { continue }
                 if ($e -is [System.IO.DirectoryInfo]) { $stack.Push($e); continue }
-                if ($e.LastWriteTime -ge $limit -or $e.CreationTime -ge $limit) { continue }
+                if ($e.LastWriteTime -ge $Limit -or $e.CreationTime -ge $Limit) { continue }
                 $len = $e.Length
-                if (-not $simulate) { try { $e.Delete() } catch { $kept++; continue } }
+                if (-not $Simulate) { try { $e.Delete() } catch { $kept++; continue } }
                 $count++; $bytes += $len
             }
         }
     }
-    $size = '{0:N1} Mo' -f ($bytes / 1MB)
-    if ($simulate) { "OK|$count fichier(s) temporaire(s) de plus de $days jours, $size récupérables. Rien n'a été supprimé." }
-    else { "OK|$count fichier(s) supprimé(s), $size récupérés ($kept en cours d'utilisation, conservés)." }
+    [pscustomobject]@{ Count = $count; Bytes = $bytes; Kept = $kept }
+}
+
+function Clear-TempFiles($A) {
+    $days = [math]::Max(1, [int]$A.Days)
+    $simulate = [bool]$A.Simulate
+    $roots = @("$env:SystemRoot\Temp")
+    $roots += @(Get-CimInstance Win32_UserProfile -Filter 'Special=FALSE' | ForEach-Object { Join-Path $_.LocalPath 'AppData\Local\Temp' })
+    $r = Remove-OldFiles $roots (Get-Date).AddDays(-$days) $simulate
+    $size = '{0:N1} Mo' -f ($r.Bytes / 1MB)
+    if ($simulate) { "OK|$($r.Count) fichier(s) temporaire(s) de plus de $days jours, $size récupérables. Rien n'a été supprimé." }
+    else { "OK|$($r.Count) fichier(s) supprimé(s), $size récupérés ($($r.Kept) en cours d'utilisation, conservés)." }
+}
+
+# ---------------------------------------------------------------- Logiciels
+function Write-InstallResult([int]$Code, [string]$What, [string]$Log) {
+    switch ($Code) {
+        0 { "OK|$What : terminé." }
+        { $_ -in 3010, 1641 } { "OK|$What : terminé."; 'ATTENTION|Un redémarrage est nécessaire.' }
+        1602 { "ERREUR|$What : annulé." }
+        1618 { "ERREUR|$What : une autre installation est en cours sur le poste. Réessayez plus tard." }
+        1638 { "ERREUR|$What : une autre version est déjà installée." }
+        { $_ -in 1605, 1614 } { "ATTENTION|$What : déjà désinstallé." }
+        default {
+            "ERREUR|$What : échec, code $Code."
+            if ($Log -and (Test-Path -LiteralPath $Log)) {
+                Get-Content -LiteralPath $Log -ErrorAction SilentlyContinue | Where-Object { $_ -match 'erreur \d|error \d|-- Er' } | Select-Object -Last 3 | ForEach-Object { "INFO|$_" }
+            }
+        }
+    }
+}
+
+function Start-Hidden([string]$File, [string]$Arguments, [int]$Minutes) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo $File, $Arguments
+    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+    $psi.WorkingDirectory = [System.IO.Path]::GetTempPath()
+    $p = [System.Diagnostics.Process]::Start($psi)
+    if (-not $p.WaitForExit($Minutes * 60000)) { throw "Toujours en cours après $Minutes minutes : l'installateur attend peut-être une réponse à l'écran. Vérifiez les options silencieuses." }
+    return $p.ExitCode
+}
+
+function Install-Package($A) {
+    $dir = [Environment]::ExpandEnvironmentVariables([string]$A.Folder)
+    $file = Join-Path $dir $A.File
+    if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $A.Sha256) { 'ERREUR|Le fichier reçu ne correspond pas à l''original : installation annulée.'; return }
+    "INFO|Installation de $($A.File)..."
+    $log = Join-Path $dir 'installation.log'
+    switch ([System.IO.Path]::GetExtension($file).ToLowerInvariant()) {
+        '.msi' { $code = Start-Hidden "$env:SystemRoot\System32\msiexec.exe" "/i `"$file`" /qn /norestart /l*v `"$log`" $($A.Arguments)" 45 }
+        '.msp' { $code = Start-Hidden "$env:SystemRoot\System32\msiexec.exe" "/p `"$file`" /qn /norestart /l*v `"$log`" $($A.Arguments)" 45 }
+        '.exe' { $code = Start-Hidden $file ([string]$A.Arguments) 45 }
+        default { 'ERREUR|Type de fichier non pris en charge.'; return }
+    }
+    Write-InstallResult $code $A.File $log
+}
+
+function Uninstall-Software($A) {
+    $keys = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')
+    $found = @(Get-ItemProperty -Path $keys -ErrorAction SilentlyContinue | Where-Object { ([string]$_.DisplayName).Trim() -eq $A.Name -and (-not $A.Version -or [string]$_.DisplayVersion -eq $A.Version) })
+    if (-not $found.Count) { "ERREUR|$($A.Name) introuvable pour l'ensemble du poste. S'il est installé pour un seul utilisateur, il se retire depuis sa session."; return }
+    foreach ($e in $found) {
+        $what = "$($e.DisplayName) $($e.DisplayVersion)"
+        "INFO|Désinstallation de $what..."
+        if ($e.WindowsInstaller -eq 1 -and $e.PSChildName -match '^\{[0-9A-Fa-f-]{36}\}$') {
+            Write-InstallResult (Start-Hidden "$env:SystemRoot\System32\msiexec.exe" "/x $($e.PSChildName) /qn /norestart" 40) $what ''
+            continue
+        }
+        $line = [string]$e.QuietUninstallString
+        if (-not $line) {
+            if (-not $A.Arguments) { "ERREUR|$what ne déclare pas de désinstallation silencieuse. Relancez en indiquant ses options (souvent /S ou /VERYSILENT). Commande déclarée : $($e.UninstallString)"; continue }
+            $line = "$($e.UninstallString) $($A.Arguments)"
+        }
+        if ($line -match '^\s*"([^"]+)"\s*(.*)$' -or $line -match '^\s*(.+?\.exe)\s*(.*)$') { $exe = $Matches[1]; $rest = $Matches[2] } else { "ERREUR|Commande de désinstallation illisible : $line"; continue }
+        $code = Start-Hidden $exe $rest 40
+        # Beaucoup de désinstallateurs rendent la main avant d'avoir fini.
+        for ($i = 0; $i -lt 30 -and (Test-Path -LiteralPath $e.PSPath); $i++) { Start-Sleep -Seconds 2 }
+        if (Test-Path -LiteralPath $e.PSPath) { "ATTENTION|$what : terminé avec le code $code, mais toujours présent dans la liste des programmes." } else { "OK|$what : désinstallé." }
+    }
+}
+
+# ---------------------------------------------------------------- Scripts personnels
+function Invoke-CustomScript($A) {
+    $script:shown = 0
+    & ([scriptblock]::Create([string]$A.Code)) *>&1 | ForEach-Object {
+        $kind = 'INFO'
+        if ($_ -is [System.Management.Automation.ErrorRecord]) { $kind = 'ERREUR'; $text = "$($_.Exception.Message) (ligne $($_.InvocationInfo.ScriptLineNumber))" }
+        elseif ($_ -is [System.Management.Automation.WarningRecord]) { $kind = 'ATTENTION'; $text = $_.Message }
+        elseif ($_ -is [string] -or $_ -is [ValueType] -or $_ -is [System.Management.Automation.InformationRecord]) { $text = [string]$_ }
+        else { $text = (@($_ | Select-Object * -ExcludeProperty PS*, Cim* | ForEach-Object { $_.PSObject.Properties } | Where-Object { $null -ne $_.Value -and "$($_.Value)" } | Select-Object -First 12 | ForEach-Object { "$($_.Name) = $($_.Value)" }) -join ' ; ') }
+        foreach ($l in @($text -split "\r?\n" | Where-Object { $_.Trim() })) {
+            $script:shown++
+            if ($script:shown -le 400) { "$kind|$l" } elseif ($script:shown -eq 401) { 'ATTENTION|Plus de 400 lignes : la suite n''est pas affichée.' }
+        }
+    }
+    'OK|Script terminé.'
+}
+
+function Invoke-AsSystem([string[]]$Functions, [string]$Call, [int]$Minutes) {
+    # Windows Update refuse d'installer depuis une connexion réseau : une tâche planifiée jetable le fait sur place.
+    $name = 'ParcToolkit-' + [guid]::NewGuid().ToString('N')
+    $dir = Join-Path $env:SystemRoot $name
+    New-AdminFolder $dir
+    try {
+        $code = (@($Functions | ForEach-Object { "function $_ {" + (Get-Item "function:$_").ScriptBlock.ToString() + "}" }) -join "`n") +
+            "`n`$w = New-Object System.IO.StreamWriter '$dir\out.txt', `$false, (New-Object System.Text.UTF8Encoding `$false)`ntry { $Call | ForEach-Object { `$w.WriteLine([string]`$_) } } catch { `$w.WriteLine('ERREUR|' + `$_.Exception.Message) } finally { `$w.Close(); New-Item '$dir\fini' -ItemType File | Out-Null }"
+        [System.IO.File]::WriteAllText("$dir\code.txt", $code, (New-Object System.Text.UTF8Encoding $false))
+        $enc = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes("& ([scriptblock]::Create([System.IO.File]::ReadAllText('$dir\code.txt')))"))
+        $null = Register-ScheduledTask -TaskName $name -User 'S-1-5-18' -RunLevel Highest -Force -ErrorAction Stop `
+            -Action (New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $enc") `
+            -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes $Minutes))
+        Start-ScheduledTask -TaskName $name -ErrorAction Stop
+        $end = (Get-Date).AddMinutes($Minutes)
+        while (-not (Test-Path -LiteralPath "$dir\fini") -and (Get-Date) -lt $end) { Start-Sleep -Seconds 2 }
+        if (Test-Path -LiteralPath "$dir\fini") { [System.IO.File]::ReadAllLines("$dir\out.txt", [System.Text.Encoding]::UTF8) } else { "ERREUR|Toujours en cours après $Minutes minutes." }
+    } finally {
+        Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 500
+        Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# ---------------------------------------------------------------- Windows Update
+function Find-Updates([bool]$Upgrades) {
+    $session = New-Object -ComObject Microsoft.Update.Session
+    $session.ClientApplicationID = 'ParcToolkit'
+    $r = $session.CreateUpdateSearcher().Search("IsInstalled=0 and IsHidden=0 and Type='Software'")
+    foreach ($u in @($r.Updates)) {
+        # Passage à une nouvelle version de Windows : jamais proposé avec les mises à jour ordinaires.
+        $isUpgrade = @($u.Categories | Where-Object { $_.CategoryID -eq '3689bdc8-b205-4af4-8d4a-a63924c5e9d5' }).Count -gt 0
+        if ($isUpgrade -and -not $Upgrades) { continue }
+        $u
+    }
+}
+
+function Get-WindowsUpdates($A) {
+    'INFO|Recherche des mises à jour Windows (1 à 5 minutes)...'
+    $l = @(Find-Updates $false | ForEach-Object {
+        [pscustomobject]@{ Id = [string]$_.Identity.UpdateID; Title = [string]$_.Title; Kb = (@($_.KBArticleIDs | ForEach-Object { "KB$_" }) -join ', ')
+            SizeMB = [math]::Round($_.MaxDownloadSize / 1MB, 0); Severity = [string]$_.MsrcSeverity; Category = [string](@($_.Categories | ForEach-Object { $_.Name }) | Select-Object -First 1) } })
+    ConvertTo-Line ([pscustomobject]@{ Kind = 'updates'; Items = $l })
+    if ($l.Count) { "ATTENTION|$($l.Count) mise(s) à jour à installer." } else { 'OK|Windows est à jour.' }
+}
+
+function Install-UpdatesHere([string]$Ids) {
+    $wanted = @($Ids -split ',' | Where-Object { $_ })
+    $list = @(Find-Updates $false | Where-Object { -not $wanted.Count -or $wanted -contains $_.Identity.UpdateID })
+    if (-not $list.Count) { 'OK|Rien à installer.'; return }
+    $coll = New-Object -ComObject Microsoft.Update.UpdateColl
+    foreach ($u in $list) { if (-not $u.EulaAccepted) { $u.AcceptEula() }; [void]$coll.Add($u) }
+    $session = New-Object -ComObject Microsoft.Update.Session
+    $d = $session.CreateUpdateDownloader(); $d.Updates = $coll
+    $dr = $d.Download()
+    if ($dr.ResultCode -gt 3) { "ERREUR|Téléchargement impossible (code $($dr.ResultCode), $('0x{0:X8}' -f $dr.HResult))."; return }
+    $i = $session.CreateUpdateInstaller(); $i.Updates = $coll
+    $ir = $i.Install()
+    for ($n = 0; $n -lt $coll.Count; $n++) {
+        $x = $ir.GetUpdateResult($n)
+        if ($x.ResultCode -in 2, 3) { "OK|Installée : $($coll.Item($n).Title)" } else { "ERREUR|Échec ($('0x{0:X8}' -f $x.HResult)) : $($coll.Item($n).Title)" }
+    }
+    if ($ir.RebootRequired) { 'ATTENTION|Un redémarrage est nécessaire pour finir. Il n''est pas lancé automatiquement.' }
+}
+
+function Install-WindowsUpdates($A) {
+    $ids = @($A.Ids | Where-Object { $_ -match '^[0-9a-fA-F-]{36}$' }) -join ','
+    'INFO|Installation des mises à jour Windows (peut dépasser une heure)...'
+    if ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -eq 'S-1-5-18') { Install-UpdatesHere $ids }
+    else { Invoke-AsSystem @('Find-Updates', 'Install-UpdatesHere') "Install-UpdatesHere '$ids'" 170 }
 }
 
 function Clear-DnsCache($A) { Clear-DnsClientCache; 'OK|Cache DNS vidé.' }
@@ -266,7 +433,8 @@ function Stop-PosteRestart($A) {
 }
 
 $ParcActions = @('Get-Inventory', 'Get-Health', 'Set-RemoteDesktop', 'Get-ServiceList', 'Get-ProcessList', 'Set-ServiceState', 'Stop-OneProcess', 'Show-RecentErrors',
-    'Clear-TempFiles', 'Clear-DnsCache', 'Update-GroupPolicy', 'Clear-PrintQueue', 'Repair-WindowsFiles', 'Send-UserMessage', 'Restart-Poste', 'Stop-PosteRestart')
+    'Clear-TempFiles', 'Clear-DnsCache', 'Update-GroupPolicy', 'Clear-PrintQueue', 'Repair-WindowsFiles', 'Send-UserMessage', 'Restart-Poste', 'Stop-PosteRestart',
+    'Install-Package', 'Uninstall-Software', 'Invoke-CustomScript', 'Get-WindowsUpdates', 'Install-WindowsUpdates')
 
 function Invoke-ParcAction([string]$Computer, [string]$Action, [string]$ArgsJson) {
     $ProgressPreference = 'SilentlyContinue'

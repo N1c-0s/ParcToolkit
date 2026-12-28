@@ -23,6 +23,14 @@ try {
     Remove-Item -LiteralPath $RequestFile -Force -ErrorAction SilentlyContinue
     $core = [System.IO.File]::ReadAllText((Join-Path $here 'Parc.Core.ps1'), $utf8)
     $local = [System.IO.File]::ReadAllText((Join-Path $here 'Parc.Local.ps1'), $utf8)
+    # Actions du moteur d'OfficeToolkit
+    $officeActions = @('Get-ProfilesJson', 'Invoke-Diagnostic', 'Show-OfficeInstalls', 'Show-LicenseStatus', 'Show-OutlookDataFiles', 'Show-OutlookAddins', 'Show-WebDavDiagnostic', 'Stop-OfficeApps',
+        'Reset-OutlookConfig', 'Clear-M365Identity', 'Reset-M365Licensing', 'Clear-TeamsCache', 'Clear-OfficeTempCache', 'Set-OfficeCachePolicy', 'Restart-WebClientService', 'Set-WebDavSizeLimit',
+        'Start-OfficeUpdate', 'Start-OfficeRepair', 'Remove-OfficeComplete', 'Restore-LastBackup')
+    if ($officeActions -contains [string]$req.Action) {
+        $b64 = { param($n) [Convert]::ToBase64String([System.IO.File]::ReadAllBytes((Join-Path $here $n))) }
+        $core += "`n`$OfficeCoreB64 = '$(& $b64 'Office.Core.ps1')'`n`$OfficeRemoveB64 = '$(& $b64 'Office.Remove.ps1')'`n" + [System.IO.File]::ReadAllText((Join-Path $here 'Office.Adapter.ps1'), $utf8)
+    }
 } catch {
     Write-Line '-' 'ERREUR' $_.Exception.Message
     Write-Line '-' 'DONE' 'ERREUR'
@@ -35,7 +43,7 @@ $argsJson = ConvertTo-Json -InputObject $req.Args -Depth 5 -Compress
 $queue = New-Object 'System.Collections.Concurrent.ConcurrentQueue[string]'
 
 $worker = {
-    param($Computer, $Action, $ArgsJson, $Code, $IsLocalAction, $ForceRemote, $Queue, $LocalCode, $PsExec, $ForcePsExec)
+    param($Computer, $Action, $ArgsJson, $Code, $IsLocalAction, $ForceRemote, $Queue, $LocalCode, $PsExec, $ForcePsExec, $Minutes, [string[]]$Files)
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'
     $state = @{ Worst = 0; Ended = $false }
@@ -57,17 +65,23 @@ $worker = {
         . ([scriptblock]::Create($LocalCode))
         if (-not (Get-SmbPort $Computer 3000)) { throw 'WinRM et le partage de fichiers (445 et 139) sont fermés : aucun chemin vers ce poste.' }
         $Queue.Enqueue("PTK|$Computer|VIA|psexec")
-        foreach ($l in @(Invoke-CoreByPsExec $Computer $PsExec $Code $Action $ArgsJson)) { Send ([string]$l) }
+        foreach ($l in @(Invoke-CoreByPsExec $Computer $PsExec $Code $Action $ArgsJson $Minutes)) { Send ([string]$l) }
     }
+    $payload = $null
     try {
+        if ($Files) { . ([scriptblock]::Create($LocalCode)) }
+        # Le dossier d'arrivée n'est connu qu'après la copie : il remplace le repère @@DOSSIER@@ des paramètres.
         $short = ($Computer -split '\.')[0]
         if ($IsLocalAction -or ((-not $ForceRemote) -and $short -ieq $env:COMPUTERNAME)) {
+            if ($Files) { $payload = Send-Payload '.' $Files $null; $ArgsJson = $ArgsJson.Replace('@@DOSSIER@@', $payload.Name) }
             & $run $Code $Computer $Action $ArgsJson | ForEach-Object { Send ([string]$_) }
         } elseif ($PsExec -and ($ForcePsExec -or -not (& { . ([scriptblock]::Create($LocalCode)); Test-TcpPort $Computer 5985 }))) {
+            if ($Files) { $payload = Send-Payload $Computer $Files $null; $ArgsJson = $ArgsJson.Replace('@@DOSSIER@@', $payload.Name) }
             Invoke-ByPsExec
         } else {
             $opt = New-PSSessionOption -OpenTimeout 15000 -OperationTimeout 60000 -NoMachineProfile
             $session = New-PSSession -ComputerName $Computer -SessionOption $opt -ErrorAction Stop
+            if ($Files) { $payload = Send-Payload $Computer $Files $session; $ArgsJson = $ArgsJson.Replace('@@DOSSIER@@', $payload.Name) }
             Invoke-Command -Session $session -ScriptBlock $run -ArgumentList $Code, $Computer, $Action, $ArgsJson -ErrorAction SilentlyContinue -ErrorVariable remoteErr |
                 ForEach-Object { Send ([string]$_) }
         }
@@ -83,6 +97,7 @@ $worker = {
         elseif ($_.Exception -is [System.Management.Automation.Remoting.PSRemotingTransportException]) { $hint = 'Poste injoignable par WinRM. ' }
         Send "ERREUR|$hint$m"
     } finally {
+        if ($payload) { foreach ($l in @(Remove-Payload $payload $session)) { Send ([string]$l) } }
         if ($session) { Remove-PSSession $session -ErrorAction SilentlyContinue }
         $Queue.Enqueue("PTK|$Computer|DONE|" + @('OK', 'ATTENTION', 'ERREUR')[$state.Worst])
     }
@@ -101,7 +116,7 @@ $code = if ($isLocalAction) { $local } else { $core }
 $jobs = @(foreach ($c in @($req.Computers)) {
     $ps = [powershell]::Create()
     $ps.RunspacePool = $pool
-    [void]$ps.AddScript($worker).AddArgument([string]$c).AddArgument([string]$req.Action).AddArgument($argsJson).AddArgument($code).AddArgument($isLocalAction).AddArgument([bool]$req.ForceRemote).AddArgument($queue).AddArgument($local).AddArgument([string]$req.PsExec).AddArgument([bool]$req.ForcePsExec)
+    [void]$ps.AddScript($worker).AddArgument([string]$c).AddArgument([string]$req.Action).AddArgument($argsJson).AddArgument($code).AddArgument($isLocalAction).AddArgument([bool]$req.ForceRemote).AddArgument($queue).AddArgument($local).AddArgument([string]$req.PsExec).AddArgument([bool]$req.ForcePsExec).AddArgument([Math]::Max(3, [int]$req.Minutes)).AddArgument([string[]]@($req.Files | Where-Object { $_ }))
     [pscustomobject]@{ Computer = [string]$c; Ps = $ps; Handle = $ps.BeginInvoke() }
 })
 while (@($jobs | Where-Object { -not $_.Handle.IsCompleted }).Count -gt 0) {

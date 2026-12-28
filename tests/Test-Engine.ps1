@@ -3,9 +3,9 @@ $ErrorActionPreference = 'Stop'
 $runner = Join-Path $PSScriptRoot '..\src\ParcToolkit\Scripts\Runner.ps1'
 $me = $env:COMPUTERNAME
 $script:failed = 0
-function Run([string]$Action, $A = @{}, [bool]$Remote = $false, [string[]]$On = @($me), [string]$PsExec = '') {
+function Run([string]$Action, $A = @{}, [bool]$Remote = $false, [string[]]$On = @($me), [string]$PsExec = '', [string[]]$Files = @()) {
     $f = [System.IO.Path]::GetTempFileName()
-    [System.IO.File]::WriteAllText($f, (ConvertTo-Json @{ Action = $Action; Computers = $On; Args = $A; Throttle = 4; ForceRemote = $Remote; PsExec = $PsExec; ForcePsExec = [bool]$PsExec } -Depth 5))
+    [System.IO.File]::WriteAllText($f, (ConvertTo-Json @{ Action = $Action; Computers = $On; Args = $A; Throttle = 4; ForceRemote = $Remote; PsExec = $PsExec; ForcePsExec = [bool]$PsExec; Files = $Files; Minutes = 10 } -Depth 5))
     @(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $runner -RequestFile $f)
 }
 function Check([string]$Name, $Lines, [scriptblock]$Test) {
@@ -62,6 +62,58 @@ foreach ($remote in $false, $true) {
     Check "$w nettoyage" $l { -not (Test-Path "$t\vieux.tmp") -and (Test-Path "$t\recent.tmp") -and (Test-Path "$out\precieux.txt") }
     cmd /c rmdir "$t\lien"; Remove-Item $t, $out -Recurse -Force
 }
+
+# ---- 0.5 : logiciels, scripts, Office, mises à jour, par les trois chemins
+$cmd = Join-Path $env:TEMP 'faux-installateur.exe'; Copy-Item "$env:SystemRoot\System32\cmd.exe" $cmd -Force
+$hash = (Get-FileHash $cmd).Hash
+$px2 = ''
+try { $px2 = Join-Path $env:TEMP 'PsExec64.exe'; Invoke-WebRequest 'https://live.sysinternals.com/PsExec64.exe' -OutFile $px2 -UseBasicParsing } catch { $px2 = '' }
+$ways = @(@('local', $false, ''), @('WinRM', $true, '')); if ($px2) { $ways += , @('PsExec', $true, $px2) }
+foreach ($x in $ways) {
+    $w, $remote, $exe = $x
+    $l = Run 'Install-Package' @{ Folder = '%SystemRoot%\@@DOSSIER@@'; File = 'faux-installateur.exe'; Arguments = '/c exit 0'; Sha256 = $hash } $remote @($me) $exe @($cmd)
+    Check "$w installation" $l { $l[-1] -match 'DONE\|OK' }
+    $l = Run 'Install-Package' @{ Folder = '%SystemRoot%\@@DOSSIER@@'; File = 'faux-installateur.exe'; Arguments = '/c exit 3010'; Sha256 = $hash } $remote @($me) $exe @($cmd)
+    Check "$w installation : redémarrage signalé" $l { ($l -match 'redémarrage est nécessaire') -and $l[-1] -match 'DONE\|ATTENTION' }
+    $l = Run 'Install-Package' @{ Folder = '%SystemRoot%\@@DOSSIER@@'; File = 'faux-installateur.exe'; Arguments = ''; Sha256 = 'AB' } $remote @($me) $exe @($cmd)
+    Check "$w fichier altéré refusé" $l { $l[-1] -match 'DONE\|ERREUR' -and ($l -match 'ne correspond pas') }
+    $k = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PTK-Essai'
+    New-Item $k -Force | Out-Null
+    Set-ItemProperty $k DisplayName 'Logiciel Essai é'; Set-ItemProperty $k DisplayVersion '1.0'; Set-ItemProperty $k UninstallString '"C:\Windows\System32\cmd.exe" /c'
+    $l = Run 'Uninstall-Software' @{ Name = 'Logiciel Essai é'; Version = '1.0'; Arguments = '' } $remote @($me) $exe
+    Check "$w désinstallation sans option silencieuse : refus clair" $l { ($l -match 'options') -and (Test-Path $k) }
+    Set-ItemProperty $k QuietUninstallString '"C:\Windows\System32\reg.exe" delete HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PTK-Essai /f'
+    $l = Run 'Uninstall-Software' @{ Name = 'Logiciel Essai é'; Version = ''; Arguments = '' } $remote @($me) $exe
+    Check "$w désinstallation" $l { $l[-1] -match 'DONE\|OK' -and -not (Test-Path $k) }
+    $l = Run 'Invoke-CustomScript' @{ Code = "Write-Output 'été | barre'`nWrite-Warning 'attention'`n[pscustomobject]@{ A = 1; B = 'deux' }`nGet-Item C:\nexistepas" } $remote @($me) $exe
+    Check "$w script personnel" $l { ($l -match 'INFO\|été \| barre') -and ($l -match 'ATTENTION\|attention') -and ($l -match 'A = 1 ; B = deux') -and $l[-1] -match 'DONE\|ERREUR' }
+    $l = Run 'Invoke-CustomScript' @{ Code = 'if (' } $remote @($me) $exe
+    Check "$w script mal écrit signalé" $l { $l[-1] -match 'DONE\|ERREUR' }
+    $l = Run 'Show-OfficeInstalls' @{ Sid = ''; Args = @{} } $remote @($me) $exe
+    Check "$w Office : installations" $l { ($l -match 'Office') -and $l[-1] -match 'DONE\|(OK|ATTENTION)' }
+    $l = Run 'Get-ProfilesJson' @{ Sid = ''; Args = @{} } $remote @($me) $exe
+    Check "$w Office : utilisateurs" $l { (Json $l).Profiles.Count -ge 1 }
+    $l = Run 'Remove-OfficeComplete' @{ Sid = ''; Args = @{ Simulation = $true } } $remote @($me) $exe
+    Check "$w Office : simulation de désinstallation" $l { ($l -match 'Simulation terminée') -and $l[-1] -notmatch 'DONE\|ERREUR' }
+}
+# Outlook : sauvegarde puis restauration sur le profil qui lance l'essai
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$ol = 'HKCU:\Software\Microsoft\Office\16.0\Outlook'
+New-Item $ol -Force | Out-Null; Set-ItemProperty $ol DefaultProfile 'ProfilEssai'
+$l = Run 'Reset-OutlookConfig' @{ Sid = $sid; Args = @{} } $true
+Check 'Office : configuration Outlook réinitialisée' $l { -not (Test-Path $ol) -and $l[-1] -match 'DONE\|OK' }
+$l = Run 'Restore-LastBackup' @{ Sid = $sid; Args = @{} } $true
+Check 'Office : configuration Outlook restaurée' $l { (Get-ItemProperty $ol).DefaultProfile -eq 'ProfilEssai' }
+Check 'sauvegardes réservées aux administrateurs' (Get-Acl "$env:ProgramFiles\ParcToolkit\Office").Access { @((Get-Acl "$env:ProgramFiles\ParcToolkit\Office").Access | Where-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin 'S-1-5-18', 'S-1-5-32-544' }).Count -eq 0 }
+. ([scriptblock]::Create([System.IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\src\ParcToolkit\Scripts\Parc.Core.ps1'))))
+function Test-Moi([string]$X) { "OK|$X é $([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)" }
+$l = @(Invoke-AsSystem @('Test-Moi') "Test-Moi 'abc'" 3)
+Check 'tâche système jetable' $l { $l[0] -eq 'OK|abc é S-1-5-18' -and -not (Get-ScheduledTask -TaskName 'ParcToolkit-*' -ErrorAction SilentlyContinue) }
+$l = Run 'Get-WindowsUpdates' @{} $true
+Check 'recherche des mises à jour : réponse ou erreur claire' $l { ($l -match '\|JSON\|') -or ($l -match '\|ERREUR\|') }
+$l | Select-Object -Last 3 | ForEach-Object { Write-Host "      info : $(([string]$_).Substring(0, [math]::Min(200, ([string]$_).Length)))" }
+Check 'rien ne reste dans Windows' @(Get-ChildItem $env:SystemRoot -Filter 'ParcToolkit-*') { -not (Get-ChildItem $env:SystemRoot -Filter 'ParcToolkit-*') }
+
 $l = Run 'Test-Poste' @{} $false @($me, 'poste-inexistant.invalid')
 Check 'test : poste prêt et poste inconnu' $l { ($l -match "^PTK\|$me\|JSON.*Prêt") -and ($l -match 'inexistant.*Inconnu du DNS') }
 $l = Run 'Get-Inventory' @{} $false @('poste-inexistant.invalid')
