@@ -46,7 +46,7 @@ internal static class PrinterReader
 {
     const string Prt = "1.3.6.1.2.1.43.";
 
-    static string Text(SnmpVar? v)
+    internal static string Text(SnmpVar? v)
     {
         if (v?.Data == null || v.IsEnd) return "";
         string s;

@@ -66,6 +66,16 @@ static class DemoData
         });
         Prn("192.0.2.70", "02:00:5E:00:00:70", "IMP-ACCUEIL", "Laser Couleur M400", 48213, "", ("K", 54), ("C", 8), ("M", 71), ("J", 33));
         Prn("192.0.2.71", "02:00:5E:00:00:71", "IMP-ETAGE1", "Laser Mono 3000", 182940, "bac vide", ("K", 22));
+        var hv = Add("SRV-HYPERV-01", "Prêt", "192.0.2.5", "", "Windows Server 2022 Standard", "Serveurs");
+        string Day(double d) => now.AddDays(-d).ToString("yyyy-MM-dd HH:mm");
+        hv.Server = new() { Date = Day(0), Os = "Microsoft Windows Server 2022 Standard", LastBoot = Day(41), Roles = { "Hyper-V" }, MemoryGB = 127.7, MemoryFreeGB = 22,
+            Disks = { new() { Letter = "C:", SizeGB = 237, FreeGB = 121 }, new() { Letter = "D:", SizeGB = 7450, FreeGB = 512 } }, PhysicalDisks = { new() { Name = "RAID 10", Health = "Healthy" } },
+            Vms = { new() { Name = "VM-AD-01", State = "Running", MemoryGB = 8, DiskGB = 96, UptimeDays = 20 }, new() { Name = "VM-FICHIERS", State = "Running", MemoryGB = 16, DiskGB = 4210, UptimeDays = 20, Checkpoints = 1, OldestCheckpoint = Day(143) }, new() { Name = "VM-METIER", State = "Running", MemoryGB = 32, DiskGB = 640, UptimeDays = 20 }, new() { Name = "VM-ESSAI", State = "Off", DiskGB = 60 } } };
+        Add("VM-FICHIERS", "Prêt", "192.0.2.7", "", "Windows Server 2019 Standard", "Serveurs").Server = new() { Date = Day(0), Os = "Microsoft Windows Server 2019 Standard", LastBoot = Day(20), Roles = { "Fichiers (14 partage(s))" }, MemoryGB = 16, MemoryFreeGB = 7,
+            Disks = { new() { Letter = "C:", SizeGB = 119, FreeGB = 48 }, new() { Letter = "E:", SizeGB = 4096, FreeGB = 890 } },
+            Copies = { new() { Name = "Copie vers NAS", Script = @"C:\Scripts\copie.bat", Lines = { @"robocopy E:\Commun \\192.0.2.8\sauvegarde\Commun /MIR /R:2 /W:5" }, Mirror = true, Enabled = true, LastRun = Day(0.4), NextRun = Day(-0.6), Result = 0 }, new() { Name = "Copie Comptabilité", Lines = { @"robocopy.exe E:\Compta \\192.0.2.8\sauvegarde\Compta /E" }, Enabled = true, LastRun = Day(1.4), NextRun = Day(-0.6), Result = 8 } } };
+        s.Nas.Add(new() { Host = "192.0.2.8", Status = new() { Name = "NAS-SAUVEGARDE", Model = "NAS 4 baies", Read = now, Volumes = { new() { Name = "Volume 1 (RAID 5)", Total = 10.7 * Math.Pow(1024, 4), Free = 0.66 * Math.Pow(1024, 4), Status = "Ready" } },
+            Disks = { new() { Name = "HDD1", Model = "Disque 4 To", Temp = "38 °C", Smart = "GOOD" }, new() { Name = "HDD2", Model = "Disque 4 To", Temp = "39 °C", Smart = "GOOD" }, new() { Name = "HDD3", Model = "Disque 4 To", Temp = "44 °C", Smart = "Warning" }, new() { Name = "HDD4", Model = "Disque 4 To", Temp = "40 °C", Smart = "GOOD" } } } });
         s.Settings.MorningRead = now;
         s.Network.SetReference();
         Dev("192.0.2.117", "02:00:5E:00:01:17", "", "Inconnu", "Appareil web", "80 http");

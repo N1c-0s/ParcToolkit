@@ -33,6 +33,7 @@ public sealed class ReportPage : UserControl
                 Box("Chiffres clés, versions de Windows et d'Office", o.Summary, v => o.Summary = v),
                 Box("Postes à voir : disque plein, redémarrage, antivirus", o.Watch, v => o.Watch = v),
                 Box("Liste détaillée des postes inventoriés", o.Computers, v => o.Computers = v),
+                Box("Serveurs, machines virtuelles, copies et NAS", o.Servers, v => o.Servers = v),
                 Box("Imprimantes : encres et compteurs", o.Printers, v => o.Printers = v),
                 Box("Autres appareils, par type", o.Network, v => o.Network = v),
                 Box("Interventions des 30 derniers jours", o.Actions, v => o.Actions = v)), margin: new Thickness(0, 8, 0, 0)),

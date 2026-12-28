@@ -14,6 +14,7 @@ public sealed class ReportOptions
     public bool Computers { get; set; } = true;
     public bool Printers { get; set; } = true;
     public bool Network { get; set; } = true;
+    public bool Servers { get; set; } = true;
     public bool Actions { get; set; }
     /// <summary>Noms des utilisateurs dans les tableaux.</summary>
     public bool Users { get; set; } = true;
@@ -68,6 +69,21 @@ public static class ReportBuilder
             b.Append($"<h2>Postes à voir ({l.Count})</h2>");
             if (l.Count == 0) b.Append("<p>Rien à signaler sur les postes inventoriés.</p>");
             else Table(b, new[] { "Poste", o.Users ? "Utilisateur" : "Service", "À voir", "Lu le" }, l.Select(p => new[] { p.Name, o.Users ? p.User : p.Ou, p.DailyText, p.Inventory!.Date }));
+        }
+        var servers = all.Where(p => p.Server != null).OrderBy(p => p.Name).ToList();
+        if (o.Servers && servers.Count > 0)
+        {
+            b.Append($"<h2>Serveurs ({servers.Count})</h2>");
+            Table(b, new[] { "Serveur", "Rôles", "Place libre", "À voir", "Lu le" }, servers.Select(p => new[] { p.Name, p.ServerRoles, p.ServerDisks, p.ServerTodo, p.ServerRead }));
+            var vms = servers.SelectMany(p => p.Server!.Vms.Select(v => new[] { v.Name, p.Name, v.StateText, $"{v.MemoryGB:0.#} Go", $"{v.DiskGB:0} Go", v.CheckpointText })).ToList();
+            if (vms.Count > 0) { b.Append($"<h2>Machines virtuelles ({vms.Count})</h2>"); Table(b, new[] { "Machine", "Hôte", "État", "Mémoire", "Disques", "Points de contrôle" }, vms); }
+            var copies = servers.SelectMany(p => p.Server!.Copies.Select(c => new[] { c.Name, p.Name, c.Enabled ? c.ResultText : "Désactivée", c.LastRun, c.ModeText })).ToList();
+            if (copies.Count > 0) { b.Append("<h2>Copies planifiées</h2>"); Table(b, new[] { "Tâche", "Serveur", "Résultat", "Dernière", "Mode" }, copies); }
+        }
+        if (o.Servers && s.Nas.Any(n => n.Status != null))
+        {
+            b.Append("<h2>NAS</h2>");
+            Table(b, new[] { "NAS", "Volume", "Libre", "Taille", "Rempli", "État", "Lu le" }, s.Nas.Where(n => n.Status != null).SelectMany(n => n.Status!.Volumes.Select(v => new[] { n.Status.Label(n.Host), v.Name, v.FreeText, v.TotalText, v.PercentText, v.Status, n.Status.Read.ToString("dd/MM/yyyy HH:mm") })));
         }
         if (o.Computers && inv.Count > 0)
         {

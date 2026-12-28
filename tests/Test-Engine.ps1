@@ -118,6 +118,35 @@ if ($todo.Count) {
     Check 'installation réelle d''une mise à jour, par WinRM' $l { ($l -match 'Installée : ') -and $l[-1] -notmatch 'DONE\|ERREUR' }
     $l | Select-Object -Last 3 | ForEach-Object { Write-Host "      info : $(([string]$_).Substring(0, [math]::Min(200, ([string]$_).Length)))" }
 } else { Write-Host 'IGNORÉ installation de mise à jour : rien à installer' }
+# Serveurs : tâches Robocopy réelles, directe et par script ; le mot de passe du script ne doit pas sortir
+$src = Join-Path $env:TEMP 'ptk-src'; $dst = Join-Path $env:TEMP 'ptk-dst'; New-Item -ItemType Directory -Force $src | Out-Null; Set-Content "$src\a.txt" 'x'
+$bat = Join-Path $env:TEMP 'ptk copie.bat'
+Set-Content $bat "@echo off`r`nrem robocopy ancienne`r`nset MDP=SECRET-SCRIPT`r`nset SRC=$src`r`nnet use Z: \\serveur\x /user:admin SECRET-SCRIPT`r`nrobocopy %SRC% `"$dst`" /MIR"
+[void](Register-ScheduledTask -TaskName 'PTK directe' -User 'SYSTEM' -Action (New-ScheduledTaskAction -Execute 'robocopy.exe' -Argument "`"$src`" `"$dst`" /E") -Force)
+[void](Register-ScheduledTask -TaskName 'PTK script' -User 'SYSTEM' -Action (New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/c `"$bat`"") -Force)
+[void](Register-ScheduledTask -TaskName 'PTK echec' -User 'SYSTEM' -Action (New-ScheduledTaskAction -Execute 'robocopy.exe' -Argument "C:\ptk-absent `"$dst`" /R:0") -Force)
+'PTK directe', 'PTK echec' | ForEach-Object { Start-ScheduledTask $_ }
+for ($i = 0; $i -lt 30 -and (Get-ScheduledTask 'PTK*' | Where-Object State -eq 'Running'); $i++) { Start-Sleep 1 }
+foreach ($way in $ways) {
+    $w, $remote, $exe = $way
+    $l = Run 'Get-ServerStatus' @{} $remote @($me) $exe
+    Check "$w état du serveur" $l { $j = Json $l; $j.Disks.Count -ge 1 -and $j.Os -match 'Server' -and $j.LastBoot -and $l[-1] -match 'DONE\|OK' }
+    Check "$w copies planifiées : directe, script, échec" $l { $c = (Json $l).Copies; $a = $c | Where-Object Name -eq 'PTK directe'; $b = $c | Where-Object Name -eq 'PTK script'; $e = $c | Where-Object Name -eq 'PTK echec'
+        $a.Result -eq 1 -and -not $a.Mirror -and $a.LastRun -and $b.Mirror -and $b.Lines.Count -eq 1 -and $b.Lines[0] -match 'ptk-src' -and -not $b.LastRun -and $e.Result -eq 16 }
+    Check "$w copies : aucun mot de passe" $l { -not ($l -match 'SECRET-SCRIPT') }
+}
+$j = Json $l; Write-Host "      info : rôles $($j.Roles -join ', ') ; services arrêtés : $($j.StoppedServices -join ', ') ; sauvegarde $($j.WindowsBackup) $($j.BackupTools -join ', ')"
+Unregister-ScheduledTask -TaskName 'PTK*' -Confirm:$false -ErrorAction SilentlyContinue; Get-ScheduledTask 'PTK*' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false
+# Hyper-V absent de cette machine : commandes simulées
+$vmTest = & {
+    . ([scriptblock]::Create([System.IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\src\ParcToolkit\Scripts\Parc.Core.ps1'))))
+    function Get-VM { [pscustomobject]@{ Name = 'VM-A'; State = 'Running'; MemoryAssigned = 8GB; Uptime = [timespan]::FromDays(20.5) }; [pscustomobject]@{ Name = 'VM-B'; State = 'Off'; MemoryAssigned = 0; Uptime = [timespan]::Zero } }
+    function Get-VMSnapshot { param($VMName) if ($VMName -eq 'VM-A') { [pscustomobject]@{ CreationTime = [datetime]'2026-01-05 10:00' }; [pscustomobject]@{ CreationTime = [datetime]'2025-12-01 10:00' } } }
+    function Get-VMHardDiskDrive { param($VMName) [pscustomobject]@{ Path = 'x' } }
+    function Get-VHD { param($Path) [pscustomobject]@{ FileSize = 50GB } }
+    @(Get-VmList)
+}
+Check 'machines virtuelles (Hyper-V simulé)' @($vmTest) { $vmTest.Count -eq 2 -and $vmTest[0].Checkpoints -eq 2 -and $vmTest[0].OldestCheckpoint -like '2025-12-01*' -and $vmTest[0].DiskGB -eq 50 -and $vmTest[0].UptimeDays -eq 20 -and $vmTest[1].State -eq 'Off' }
 Check 'rien ne reste dans Windows' @(Get-ChildItem $env:SystemRoot -Filter 'ParcToolkit-*') { -not (Get-ChildItem $env:SystemRoot -Filter 'ParcToolkit-*') }
 
 $l = Run 'Test-Poste' @{} $false @($me, 'poste-inexistant.invalid')

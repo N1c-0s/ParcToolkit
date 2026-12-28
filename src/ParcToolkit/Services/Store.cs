@@ -62,6 +62,18 @@ public sealed class SavedSwitch
     };
 }
 
+/// <summary>NAS suivi en SNMP, lecture seule.</summary>
+public sealed class SavedNas
+{
+    public string Host { get; set; } = "";
+    /// <summary>Chiffrée (DPAPI) ; vide = « public ».</summary>
+    public string Community { get; set; } = "";
+    public NasStatus? Status { get; set; }
+    public string Problem { get; set; } = "";
+    /// <summary>Lève CryptographicException si elle a été saisie par un autre compte Windows.</summary>
+    internal string ReadCommunity() => Community.Length > 0 ? SavedSwitch.Unprotect(Community) : "public";
+}
+
 /// <summary>Fiches, réglages, réseau et journal, dans %APPDATA%\ParcToolkit.</summary>
 public sealed class Store
 {
@@ -71,12 +83,14 @@ public sealed class Store
     static string SettingsFile => Path.Combine(Dir, "reglages.json");
     static string NetworkFile => Path.Combine(Dir, "reseau.json");
     static string SwitchFile => Path.Combine(Dir, "switchs.json");
+    static string NasFile => Path.Combine(Dir, "nas.json");
     static string JournalFile => Path.Combine(Dir, "journal.jsonl");
 
     readonly bool _readOnly;
     public ObservableCollection<Poste> Postes { get; } = new();
     public ObservableCollection<JournalEntry> Journal { get; } = new();
     public ObservableCollection<SavedSwitch> Switches { get; } = new();
+    public List<SavedNas> Nas { get; } = new();
     public NetworkData Network { get; private set; } = new();
     public AppSettings Settings { get; private set; } = new();
     /// <summary>Fichiers illisibles mis de côté au démarrage.</summary>
@@ -92,6 +106,7 @@ public sealed class Store
             foreach (var p in (Read<List<Poste>>(ParcFile) ?? new()).OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase)) Postes.Add(p);
             Network = Read<NetworkData>(NetworkFile) ?? new();
             foreach (var w in Read<List<SavedSwitch>>(SwitchFile) ?? new()) Switches.Add(w);
+            Nas.AddRange(Read<List<SavedNas>>(NasFile) ?? new());
             if (File.Exists(JournalFile))
                 foreach (var line in File.ReadLines(JournalFile).Reverse().Take(5000))
                     try { if (JsonSerializer.Deserialize<JournalEntry>(line) is { } j) Journal.Add(j); } catch (JsonException) { }
@@ -131,6 +146,7 @@ public sealed class Store
         catch (Exception ex) when (ex is CryptographicException or FormatException) { return "public"; }
     }
 
+    public void SaveNas() => Write(NasFile, Nas);
     public void SaveNetwork() => Write(NetworkFile, Network);
     public void SaveSwitches() => Write(SwitchFile, Switches.ToList());
 

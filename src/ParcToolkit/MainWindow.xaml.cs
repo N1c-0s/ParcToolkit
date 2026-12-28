@@ -53,13 +53,14 @@ public partial class MainWindow : Window
         _pages["Caméras"] = new DevicePage(this, "Caméras", new[] { "Caméra IP" }, "caméra", false, true, ("Chercher sur le réseau", "Détecter les caméras IP et NVR"), ("Chercher en ONVIF", "Caméras ONVIF (WS-Discovery, broadcast)"));
         _pages["Bornes Wi-Fi"] = new DevicePage(this, "Bornes Wi-Fi", new[] { "Borne Wi-Fi" }, "borne Wi-Fi", false, false, ("Chercher sur le réseau", "Détecter les bornes Wi-Fi"));
         _pages["Switchs"] = new SwitchPage(this);
+        _pages["Serveurs"] = new ServerPage(this);
         _pages["Logiciels"] = new SoftwarePage(this);
         _pages["Scripts"] = new ScriptPage(this);
         _pages["Rapport"] = new ReportPage(this);
         _pages["Maintenance"] = new MaintenancePage(this);
         _pages["Journal"] = new JournalPage(this);
         _pages["Réglages"] = new SettingsPage(this);
-        foreach (var n in new[] { "Parc", "Relevé du matin", "Fiche", "Logiciels", "Maintenance", "Scripts", "-", "Scanner", "Imprimantes", "Téléphones IP", "Caméras", "Bornes Wi-Fi", "Switchs", "-", "Rapport", "Journal", "Réglages" })
+        foreach (var n in new[] { "Parc", "Relevé du matin", "Fiche", "Serveurs", "Logiciels", "Maintenance", "Scripts", "-", "Scanner", "Imprimantes", "Téléphones IP", "Caméras", "Bornes Wi-Fi", "Switchs", "-", "Rapport", "Journal", "Réglages" })
             Nav.Items.Add(n == "-" ? new ListBoxItem { IsEnabled = false, Focusable = false } : new ListBoxItem { Content = n, Tag = n });
         Nav.SelectedIndex = 0;
 
@@ -260,6 +261,22 @@ public partial class MainWindow : Window
         return (ok == printers.Count ? "OK" : ok == 0 ? "ERREUR" : "ATTENTION", $"{ok} imprimante(s) lue(s) sur {printers.Count}.");
     });
 
+    /// <summary>Lit des NAS en SNMP : place, disques, températures.</summary>
+    public Task<bool> ReadNasAsync(IReadOnlyList<SavedNas> l) => RunLocalAsync("Relevé des NAS", async (progress, ct) =>
+    {
+        int done = 0, ok = 0;
+        foreach (var n in l)
+        {
+            if (ct.IsCancellationRequested) break;
+            progress.Report($"{++done} / {l.Count}");
+            try { var c = n.ReadCommunity(); n.Status = await Task.Run(() => NasReader.Read(n.Host, c)); n.Problem = ""; ok++; }
+            catch (SnmpException e) { n.Problem = e.Message.StartsWith("Pas de réponse") ? "Pas de réponse : SNMP désactivé, mauvaise community ou NAS éteint" : e.Message; AddLog(LogLevel.Attention, n.Problem, n.Host); }
+            catch (Exception e) { n.Problem = e.Message; AddLog(LogLevel.Attention, e.Message, n.Host); }
+        }
+        Store.SaveNas();
+        return (ok == l.Count ? "OK" : ok == 0 ? "ERREUR" : "ATTENTION", $"{ok} NAS lu(s) sur {l.Count}.");
+    }, false);
+
     /// <summary>Quels appareils répondent maintenant : ping, sinon page web.</summary>
     public Task CheckOnlineAsync(IReadOnlyList<NetDevice> l, string what) => RunLocalAsync("Vérification : " + what, async (progress, ct) =>
     {
@@ -458,6 +475,7 @@ public partial class MainWindow : Window
                 poste.Tested = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
             }
             else if (kind == "rdp") { if (poste.Inventory != null) poste.Inventory.RemoteDesktop = j.GetProperty("RemoteDesktop").Deserialize<RemoteDesktopInfo>(); poste.RdpOpen = null; }
+            else if (kind == "server") { poste.Server = j.Deserialize<ServerInfo>(); poste.Tested = DateTime.Now.ToString("yyyy-MM-dd HH:mm"); if (!_via.Contains(computer)) poste.State = "Prêt"; }
             else if (kind == "anydesk") { poste.AnyDesk = j.GetProperty("AnyDesk").Deserialize<AnyDeskInfo>(); if (poste.Inventory != null) poste.Inventory.AnyDesk = poste.AnyDesk; }
             else if (kind == "health" && poste.Inventory is { } inv && j.Deserialize<Inventory>() is { } h)
             {
@@ -556,6 +574,9 @@ public partial class MainWindow : Window
         ShowPage("Logiciels"); await Shot("18-logiciels");
         ShowPage("Scripts"); await Shot("19-scripts");
         AnyDeskDialog.Preview(this, Store.Postes.Take(1).ToList(), Path.Combine(dir, "21-anydesk.png"));
+        ShowPage("Serveurs"); await Shot("22-serveurs");
+        ((ServerPage)_pages["Serveurs"]).ShowTab(2); await Shot("23-copies");
+        ((ServerPage)_pages["Serveurs"]).ShowTab(3); await Shot("24-nas");
         ShowPage("Rapport"); await Shot("20-rapport");
         File.WriteAllText(Path.Combine(dir, "rapport.html"), ReportBuilder.Build(Store, new ReportOptions()));
         OpenDevice(Store.Network.Devices.First(d => d.Type == "Téléphone IP")); await Shot("04-fiche-telephone");

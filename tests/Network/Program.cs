@@ -72,6 +72,23 @@ using (var sw = new FakeSwitch(Path.Combine(AppContext.BaseDirectory, "data", "s
     try { PrinterReader.Read("127.0.0.1", "essai", sw.Port, 300); } catch (SnmpException e) { why = e.Message; }
     Check("un switch n'est pas une imprimante", why.Contains("pas une imprimante"), why);
 }
+using (var n = new FakeSwitch(Path.Combine(AppContext.BaseDirectory, "data", "nas-qnap.txt")))
+{
+    var s = NasReader.Read("127.0.0.1", "essai", n.Port, 400);
+    Check("QNAP : nom, modèle, place", s.Name == "NAS-ESSAI" && s.Model == "TS-000" && s.Volumes.Count == 1 && s.Volumes[0].PercentText == "94 %" && s.Volumes[0].FreeText == "679 Go", $"{s.Name} {s.Model} {s.Volumes.FirstOrDefault()?.PercentText} {s.Volumes.FirstOrDefault()?.FreeText}");
+    Check("QNAP : baie vide ignorée, disque fatigué signalé", s.Disks.Count == 2 && s.Disks[0].Temp == "38 °C" && s.Alerts().Count(a => a.Error) == 1 && s.Alerts().Count == 2, string.Join(" ; ", s.Alerts().Select(a => a.Text)));
+}
+using (var n = new FakeSwitch(Path.Combine(AppContext.BaseDirectory, "data", "nas-synology.txt")))
+{
+    var s = NasReader.Read("127.0.0.1", "essai", n.Port, 400);
+    Check("Synology : modèle, volume dégradé, disque en panne", s.Model == "DS000+ DSM 7.3" && s.Volumes[0].PercentText == "75 %" && s.Alerts().Count(a => a.Error) == 2, s.Model + string.Join(" ; ", s.Alerts().Select(a => a.Text)));
+}
+using (var sw = new FakeSwitch(Path.Combine(AppContext.BaseDirectory, "data", "switch-simule.txt")))
+{
+    var why = "";
+    try { NasReader.Read("127.0.0.1", "essai", sw.Port, 300); } catch (SnmpException e) { why = e.Message; }
+    Check("un switch n'est pas un NAS", why.Contains("aucun volume"), why);
+}
 Check("page web : aucun port ouvert", await WebAccess.ProbeAsync("127.0.0.1") is "" or "http" or "https");
 
 const string xml = "<?xml version=\"1.0\"?><!DOCTYPE nmaprun><nmaprun><host><status state=\"up\"/><address addr=\"192.0.2.90\" addrtype=\"ipv4\"/><address addr=\"02:00:5e:00:00:90\" addrtype=\"mac\" vendor=\"Hikvision\"/><ports><port protocol=\"tcp\" portid=\"554\"><state state=\"open\"/><service name=\"rtsp\"/></port></ports></host>";

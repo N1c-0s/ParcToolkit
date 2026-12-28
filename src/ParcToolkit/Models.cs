@@ -24,6 +24,79 @@ public sealed class RemoteDesktopInfo { public bool Enabled { get; set; } public
 public sealed class AnyDeskInfo { public string Id { get; set; } = ""; public string Alias { get; set; } = ""; public string Version { get; set; } = ""; public bool Portable { get; set; } public bool Running { get; set; } }
 public sealed class SoftwareInfo { public string Name { get; set; } = ""; public string Version { get; set; } = ""; public string Publisher { get; set; } = ""; }
 public sealed class UpdateItem { public string Id { get; set; } = ""; public string Title { get; set; } = ""; public string Kb { get; set; } = ""; public double SizeMB { get; set; } public string Severity { get; set; } = ""; public string Category { get; set; } = ""; }
+public sealed class VmInfo
+{
+    public string Name { get; set; } = "";
+    public string State { get; set; } = "";
+    public double MemoryGB { get; set; }
+    public double DiskGB { get; set; }
+    public double UptimeDays { get; set; }
+    public int Checkpoints { get; set; }
+    public string OldestCheckpoint { get; set; } = "";
+    [JsonIgnore] public string StateText => State switch { "Running" => "En marche", "Off" => "Arrêtée", "Saved" => "En pause, enregistrée", "Paused" => "En pause", _ => State };
+    [JsonIgnore] public string CheckpointText => Checkpoints == 0 ? "" : $"{Checkpoints}, le plus ancien du {OldestCheckpoint}";
+    [JsonIgnore] public bool OldCheckpoint => DateTime.TryParse(OldestCheckpoint, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) && (DateTime.Now - d).TotalDays > 7;
+}
+
+/// <summary>Tâche planifiée qui lance Robocopy.</summary>
+public sealed class CopyTask
+{
+    public string Name { get; set; } = "";
+    public string Script { get; set; } = "";
+    public List<string> Lines { get; set; } = new();
+    public bool Mirror { get; set; }
+    public bool Enabled { get; set; }
+    public bool Running { get; set; }
+    public string LastRun { get; set; } = "";
+    public string NextRun { get; set; } = "";
+    public long Result { get; set; }
+    [JsonIgnore] public bool Failed => !Running && LastRun.Length > 0 && Result is not (0x41301 or 0x41303 or 0x41325) and (>= 8 or < 0);
+    /// <summary>Codes Robocopy : 0 à 7 = copie faite, 8 et plus = au moins un fichier en échec. Avec un script, c'est le code du script.</summary>
+    [JsonIgnore] public string ResultText => Running ? "En cours" : LastRun.Length == 0 ? "Jamais lancée" : Failed ? $"ÉCHEC (code {(Result > 0xFFFF ? "0x" + Result.ToString("X") : Result)})" : Script.Length > 0 && Result <= 7 ? $"Terminée (code {Result} du script)" : Result == 0 ? "Rien de nouveau à copier" : Result <= 7 ? $"Copie faite (code {Result})" : "Terminée";
+    [JsonIgnore] public string ModeText => Mirror ? "Miroir : efface aussi" : "Copie";
+    [JsonIgnore] public string LineText => string.Join("  |  ", Lines);
+}
+
+/// <summary>État d'un serveur, lu à la demande.</summary>
+public sealed class ServerInfo
+{
+    public string Date { get; set; } = "";
+    public string Os { get; set; } = "";
+    public string LastBoot { get; set; } = "";
+    public List<string> Roles { get; set; } = new();
+    public bool RebootPending { get; set; }
+    public double MemoryGB { get; set; }
+    public double MemoryFreeGB { get; set; }
+    public List<DiskInfo> Disks { get; set; } = new();
+    public List<PhysicalDiskInfo> PhysicalDisks { get; set; } = new();
+    public List<string> StoppedServices { get; set; } = new();
+    public List<VmInfo> Vms { get; set; } = new();
+    public string VmError { get; set; } = "";
+    public List<CopyTask> Copies { get; set; } = new();
+    public List<string> BackupTools { get; set; } = new();
+    /// <summary>Dernière Sauvegarde Windows Server réussie, « jamais », ou vide si elle n'est pas installée.</summary>
+    public string WindowsBackup { get; set; } = "";
+
+    [JsonIgnore] public string DiskText => string.Join("   ", Disks.Select(d => $"{d.Letter} {d.FreeGB:0} / {d.SizeGB:0} Go"));
+
+    public List<Alert> Alerts()
+    {
+        var l = new List<Alert>();
+        foreach (var d in PhysicalDisks.Where(d => d.Health.Length > 0 && d.Health != "Healthy")) l.Add(new("error", $"Disque {d.Name} : état {d.Health}"));
+        foreach (var d in Disks.Where(d => d.FreeGB / d.SizeGB < 0.10 || d.FreeGB < 10)) l.Add(new(d.FreeGB < 5 || d.FreeGB / d.SizeGB < 0.03 ? "error" : "warn", $"{d.Letter} presque plein : {d.FreeGB:0.#} Go libres"));
+        foreach (var c in Copies)
+        {
+            if (!c.Enabled) l.Add(new("warn", $"Copie « {c.Name} » désactivée"));
+            else if (c.Failed) l.Add(new("error", $"Copie « {c.Name} » en échec le {c.LastRun}"));
+            else if (DateTime.TryParse(c.LastRun, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) && (DateTime.Now - d).TotalDays > 8) l.Add(new("warn", $"Copie « {c.Name} » pas lancée depuis {(int)(DateTime.Now - d).TotalDays} jours"));
+        }
+        foreach (var v in Vms.Where(v => v.OldCheckpoint)) l.Add(new("warn", $"VM {v.Name} : point de contrôle du {v.OldestCheckpoint}"));
+        if (StoppedServices.Count > 0) l.Add(new("warn", $"{StoppedServices.Count} service(s) automatique(s) arrêté(s) : {string.Join(", ", StoppedServices.Take(3))}{(StoppedServices.Count > 3 ? "…" : "")}"));
+        if (RebootPending) l.Add(new("warn", "Redémarrage en attente"));
+        return l.OrderBy(a => a.Kind == "error" ? 0 : 1).ToList();
+    }
+}
+
 public sealed class ServiceItem { public string Name { get; set; } = ""; public string Title { get; set; } = ""; public string State { get; set; } = ""; public string Start { get; set; } = ""; public string Account { get; set; } = ""; }
 public sealed class ProcessItem { public int Id { get; set; } public string Name { get; set; } = ""; public double MemoryMB { get; set; } public double CpuSec { get; set; } }
 
@@ -104,6 +177,13 @@ public sealed class Poste : INotifyPropertyChanged
     /// <summary>Mises à jour Windows en attente à la dernière recherche ; null si jamais cherché.</summary>
     public int? PendingUpdates { get; set; }
     public string UpdatesRead { get; set; } = "";
+    /// <summary>Dernier état lu par la page Serveurs.</summary>
+    public ServerInfo? Server { get; set; }
+    [JsonIgnore] public bool IsServer => Server != null || Inventory?.Server == true || Os.Contains("Server", StringComparison.OrdinalIgnoreCase);
+    [JsonIgnore] public string ServerRoles => Server == null ? "" : string.Join(", ", Server.Roles);
+    [JsonIgnore] public string ServerDisks => Server?.DiskText ?? "";
+    [JsonIgnore] public string ServerRead => Server?.Date ?? "";
+    [JsonIgnore] public string ServerTodo => Server == null ? "Pas encore lu" : Server.Alerts() is { Count: > 0 } a ? string.Join(" · ", a.Select(x => x.Text)) : "Rien à signaler";
     /// <summary>Lu par l'inventaire, ou directement par C$.</summary>
     public AnyDeskInfo? AnyDesk { get; set; }
 

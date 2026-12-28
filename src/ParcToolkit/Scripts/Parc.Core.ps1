@@ -338,6 +338,86 @@ function Uninstall-Software($A) {
     }
 }
 
+# ---------------------------------------------------------------- Serveurs (lecture seule)
+function Get-StoppedServices {
+    # Automatiques mais arrêtés. Ceux que Windows démarre sur un déclencheur, et ceux qui s'arrêtent d'eux-mêmes, ne comptent pas.
+    $normal = '^(sppsvc|MapsBroker|gupdate|gupdatem|edgeupdate|edgeupdatem|GoogleUpdater.*|RemoteRegistry|TrustedInstaller|clr_optimization.*|ShellHWDetection|WbioSrvc|CDPSvc|dbupdate|tiledatamodelsvc|OneSyncSvc.*|CDPUserSvc.*)$'
+    @(Get-CimInstance Win32_Service -Filter "StartMode='Auto' AND State<>'Running'" | Where-Object {
+        $_.Name -notmatch $normal -and -not (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$($_.Name)\TriggerInfo") } | ForEach-Object { [string]$_.DisplayName })
+}
+
+function Get-VmList {
+    if (-not (Get-Command Get-VM -ErrorAction SilentlyContinue)) { return }
+    foreach ($vm in @(Get-VM -ErrorAction Stop)) {
+        $cp = @(Get-VMSnapshot -VMName $vm.Name -ErrorAction SilentlyContinue | Sort-Object CreationTime)
+        $size = 0
+        foreach ($d in @(Get-VMHardDiskDrive -VMName $vm.Name -ErrorAction SilentlyContinue)) { $size += [double](Get-Try { (Get-VHD -Path $d.Path -ErrorAction Stop).FileSize } 0) }
+        [pscustomobject]@{ Name = [string]$vm.Name; State = [string]$vm.State; MemoryGB = [math]::Round($vm.MemoryAssigned / 1GB, 1); DiskGB = [math]::Round($size / 1GB)
+            UptimeDays = [math]::Floor($vm.Uptime.TotalDays); Checkpoints = $cp.Count; OldestCheckpoint = $(if ($cp.Count) { Get-DateText $cp[0].CreationTime } else { '' }) }
+    }
+}
+
+function Get-CopyTasks {
+    # Tâches planifiées qui lancent Robocopy, directement ou par un .bat, .cmd ou .ps1. Seules les lignes Robocopy sortent du poste.
+    $secret = '(?i)pass|pwd|mdp|secret|/user'
+    foreach ($t in @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskPath -notlike '\Microsoft\*' })) {
+        $lines = @(); $script = ''
+        foreach ($a in @($t.Actions | Where-Object { $_.Execute })) {
+            $cmd = [Environment]::ExpandEnvironmentVariables("$($a.Execute) $($a.Arguments)")
+            if ($cmd -match '(?i)robocopy' -and $cmd -notmatch '(?i)\.(bat|cmd|ps1)') { $lines += $cmd; continue }
+            foreach ($m in [regex]::Matches($cmd, '(?i)(?:[a-z]:|\\)\\[^"<>|]*?\.(?:bat|cmd|ps1)')) {
+                $vars = @{}
+                foreach ($l in @(Get-Content -LiteralPath $m.Value -ErrorAction SilentlyContinue)) {
+                    if ($l -match $secret -or $l -match '^\s*(rem\b|::|#)') { continue }
+                    if ($l -match '^\s*@?set\s+"?([\w]+)=([^"]*)"?\s*$') { $vars["%$($Matches[1])%"] = $Matches[2].Trim() }
+                    elseif ($l -match '^\s*\$(\w+)\s*=\s*["'']([^"'']*)["'']\s*$') { $vars["`$$($Matches[1])"] = $Matches[2] }
+                    elseif ($l -match '(?i)robocopy') {
+                        foreach ($k in @($vars.Keys | Sort-Object Length -Descending)) { $l = $l -ireplace [regex]::Escape($k), $vars[$k].Replace('$', '$$') }
+                        $lines += $l.Trim(); $script = $m.Value
+                    }
+                }
+            }
+        }
+        $lines = @($lines | Where-Object { $_ -notmatch $secret })
+        if (-not $lines.Count) { continue }
+        $i = Get-Try { $t | Get-ScheduledTaskInfo } $null
+        [pscustomobject]@{ Name = [string]$t.TaskName; Script = [string]$script; Lines = @($lines | Select-Object -First 15 | ForEach-Object { ([string]$_).Substring(0, [math]::Min(300, ([string]$_).Length)) })
+            Mirror = [bool]($lines -match '(?i)\s/(MIR|PURGE)\b'); Enabled = ([string]$t.State -ne 'Disabled'); Running = ([string]$t.State -eq 'Running')
+            LastRun = $(if ($i -and $i.LastRunTime -and $i.LastRunTime.Year -gt 2000) { Get-DateText $i.LastRunTime } else { '' })
+            NextRun = $(if ($i -and $i.NextRunTime) { Get-DateText $i.NextRunTime } else { '' }); Result = [long]$(if ($i) { $i.LastTaskResult } else { -1 }) }
+    }
+}
+
+function Get-ServerStatus($A) {
+    'INFO|Lecture de l''état du serveur...'
+    $os = Get-CimInstance Win32_OperatingSystem
+    $names = @(Get-CimInstance Win32_Service | ForEach-Object { [string]$_.Name })
+    $has = { param($p) [bool]($names -match $p) }
+    $shares = @(Get-CimInstance Win32_Share -Filter 'Type=0' | Where-Object { $_.Name -notmatch '\$$|^(SYSVOL|NETLOGON|print)' })
+    $roles = @(
+        if (& $has '^NTDS$') { 'Contrôleur de domaine' }
+        if (& $has '^vmms$') { 'Hyper-V' }
+        if (& $has '^DHCPServer$') { 'DHCP' }
+        if (& $has '^MSSQL(SERVER$|\$)') { 'SQL' }
+        if (& $has '^W3SVC$') { 'Web' }
+        if ($shares.Count) { "Fichiers ($($shares.Count) partage(s))" }
+    )
+    $vmError = ''; $vms = @()
+    try { $vms = @(Get-VmList) } catch { $vmError = $_.Exception.Message }
+    $tools = @(@{ 'Veeam' = '^Veeam'; 'Acronis' = '^Acronis|^MMS$'; 'Backup Exec' = '^BackupExec'; 'Altaro' = 'Altaro'; 'Nakivo' = 'nakivo'; 'Azure Backup' = '^obengine$'; 'Synology Active Backup' = 'Synology Active Backup'; 'QNAP NetBak' = 'NetBak' }.GetEnumerator() |
+        Where-Object { & $has $_.Value } | ForEach-Object { $_.Key } | Sort-Object)
+    $wsb = Get-Try { if (Get-Command Get-WBSummary -ErrorAction SilentlyContinue) { $s = Get-WBSummary; if ($s.LastSuccessfulBackupTime.Year -gt 2000) { Get-DateText $s.LastSuccessfulBackupTime } else { 'jamais' } } }
+    $status = [pscustomobject]@{ Kind = 'server'; Date = (Get-Date).ToString('yyyy-MM-dd HH:mm'); Os = [string]$os.Caption; LastBoot = Get-DateText $os.LastBootUpTime; Roles = $roles
+        RebootPending = ((Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') -or (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired'))
+        MemoryGB = [math]::Round($os.TotalVisibleMemorySize / 1MB, 1); MemoryFreeGB = [math]::Round($os.FreePhysicalMemory / 1MB, 1)
+        Disks = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | Where-Object { $_.Size -gt 0 } | ForEach-Object { [pscustomobject]@{ Letter = [string]$_.DeviceID; SizeGB = [math]::Round($_.Size / 1GB, 1); FreeGB = [math]::Round($_.FreeSpace / 1GB, 1) } })
+        PhysicalDisks = @(Get-Try { Get-PhysicalDisk | ForEach-Object { [pscustomobject]@{ Name = [string]$_.FriendlyName; Media = [string]$_.MediaType; Health = [string]$_.HealthStatus } } } @())
+        StoppedServices = @(Get-StoppedServices); Vms = $vms; VmError = $vmError; Copies = @(Get-CopyTasks); BackupTools = $tools; WindowsBackup = [string]$wsb }
+    ConvertTo-Line $status
+    "OK|$($vms.Count) machine(s) virtuelle(s), $($status.Copies.Count) copie(s) planifiée(s), $($status.StoppedServices.Count) service(s) arrêté(s)."
+    if ($vmError) { "ATTENTION|Machines virtuelles illisibles : $vmError" }
+}
+
 # ---------------------------------------------------------------- Scripts personnels
 function Invoke-CustomScript($A) {
     $script:shown = 0
@@ -470,7 +550,7 @@ function Stop-PosteRestart($A) {
     if ($LASTEXITCODE -eq 0) { 'OK|Redémarrage annulé.' } elseif ($LASTEXITCODE -eq 1116) { 'ATTENTION|Aucun redémarrage n''était prévu.' } else { "ERREUR|$out" }
 }
 
-$ParcActions = @('Install-AnyDesk', 'Get-Inventory', 'Get-Health', 'Set-RemoteDesktop', 'Get-ServiceList', 'Get-ProcessList', 'Set-ServiceState', 'Stop-OneProcess', 'Show-RecentErrors',
+$ParcActions = @('Get-ServerStatus', 'Install-AnyDesk', 'Get-Inventory', 'Get-Health', 'Set-RemoteDesktop', 'Get-ServiceList', 'Get-ProcessList', 'Set-ServiceState', 'Stop-OneProcess', 'Show-RecentErrors',
     'Clear-TempFiles', 'Clear-DnsCache', 'Update-GroupPolicy', 'Clear-PrintQueue', 'Repair-WindowsFiles', 'Send-UserMessage', 'Restart-Poste', 'Stop-PosteRestart',
     'Install-Package', 'Uninstall-Software', 'Invoke-CustomScript', 'Get-WindowsUpdates', 'Install-WindowsUpdates')
 

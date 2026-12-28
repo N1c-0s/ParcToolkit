@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version de la release à créer (ex. 0.5.1). Vide : compiler sans release.'
+        description: 'Version de la release à créer (ex. 0.6.0). Vide : compiler sans release.'
         required: false
         default: ''
 permissions:
@@ -25,9 +25,9 @@ jobs:
         env:
           ASKED: ${{ github.event.inputs.version }}
         run: |
-          $v = '0.5.1'; $release = 'false'
+          $v = '0.6.0'; $release = 'false'
           if ($env:ASKED) {
-            if ($env:ASKED -notmatch '^\d+\.\d+\.\d+$') { Write-Host '::error::Version invalide (attendu : 0.5.1)'; exit 1 }
+            if ($env:ASKED -notmatch '^\d+\.\d+\.\d+$') { Write-Host '::error::Version invalide (attendu : 0.6.0)'; exit 1 }
             $v = $env:ASKED; $release = 'true'
           }
           "version=$v" >> $env:GITHUB_OUTPUT
@@ -48,7 +48,7 @@ jobs:
           $p = Start-Process publish/ParcToolkit.exe -ArgumentList '--capture', "$pwd\captures" -PassThru
           if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host "::error::L'application ne s'est pas fermée"; exit 1 }
           if (Test-Path captures/erreur.txt) { Get-Content captures/erreur.txt; exit 1 }
-          if (@(Get-ChildItem captures/*.png).Count -ne 21) { Write-Host '::error::Captures manquantes'; exit 1 }
+          if (@(Get-ChildItem captures/*.png).Count -ne 24) { Write-Host '::error::Captures manquantes'; exit 1 }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
