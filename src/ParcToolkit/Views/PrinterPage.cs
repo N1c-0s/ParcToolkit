@@ -24,7 +24,7 @@ public sealed class PrinterPage : UserControl
         var g = Ui.Named(new DataGrid { SelectionMode = DataGridSelectionMode.Extended }, "Imprimantes");
         g.Columns.Add(Ui.Column("Imprimante", nameof(NetDevice.Label), 1.1, 100));
         g.Columns.Add(Ui.LinkColumn("Page web", nameof(NetDevice.Ip), 0.8, 90));
-        g.Columns.Add(new DataGridTemplateColumn { Header = "Encres restantes", CellTemplate = Ui.InkTemplate, Width = DataGridLength.Auto, MinWidth = 130 });
+        g.Columns.Add(new DataGridTemplateColumn { Header = "Encres restantes", CellTemplate = Ui.InkTemplate, Width = 376, MinWidth = 376 });
         g.Columns.Add(Ui.Column("Compteur", nameof(NetDevice.PagesText), 0.7, 72));
         g.Columns.Add(Ui.Column("État", nameof(NetDevice.PrinterState), 1.1, 80));
         g.Columns.Add(Ui.Column("Emplacement", nameof(NetDevice.PlaceText), 1, 70));
@@ -156,7 +156,7 @@ public sealed class MorningPage : UserControl
                 if (known.Count > 0 && !await _main.RunAsync("Relevé : état des postes", "Get-Health", known, new { }, false)) return;
                 if (first.Count > 0 && !await _main.RunAsync("Relevé : premier inventaire", "Get-Inventory", first, new { }, false)) return;
             }
-            if (printers.Count > 0) await _main.ReadPrintersAsync(printers);
+            if (printers.Count > 0 && !await _main.ReadPrintersAsync(printers)) return;
             _main.Store.Settings.MorningRead = DateTime.Now;
             _main.Store.SaveSettings();
             _main.AddLog(LogLevel.Ok, "Relevé du matin terminé.");

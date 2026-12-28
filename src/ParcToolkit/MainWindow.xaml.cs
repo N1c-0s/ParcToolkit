@@ -179,10 +179,11 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Travail réseau fait depuis ce PC (nmap, SNMP) : une seule action à la fois, bouton Arrêter actif.</summary>
-    public async Task RunLocalAsync(string title, Func<IProgress<string>, CancellationToken, Task<(string Status, string Details)>> work)
+    /// <returns>true si le travail est allé au bout sans être arrêté.</returns>
+    public async Task<bool> RunLocalAsync(string title, Func<IProgress<string>, CancellationToken, Task<(string Status, string Details)>> work)
     {
-        if (App.Demo) { AddLog(LogLevel.Info, $"Démonstration : « {title} » n'est pas lancé."); return; }
-        if (_cts != null) { MessageBox.Show(this, "Une action est déjà en cours.", "Parc Toolkit"); return; }
+        if (App.Demo) { AddLog(LogLevel.Info, $"Démonstration : « {title} » n'est pas lancé."); return false; }
+        if (_cts != null) { MessageBox.Show(this, "Une action est déjà en cours.", "Parc Toolkit"); return false; }
         _cts = new CancellationTokenSource();
         CancelButton.IsEnabled = true;
         BusyText.Text = title + "…";
@@ -200,10 +201,11 @@ public partial class MainWindow : Window
         AddLog(status switch { "OK" => LogLevel.Ok, "ERREUR" => LogLevel.Erreur, _ => LogLevel.Attention }, details);
         Store.AddJournal(new JournalEntry { Time = DateTime.Now, Technician = Store.Settings.Technician, Computer = "Réseau", Action = title, Status = status, Details = details });
         NetworkChanged?.Invoke();
+        return status != "ARRÊTÉE";
     }
 
     /// <summary>Lit des imprimantes en SNMP : encres, compteur, état, et type de page web.</summary>
-    public Task ReadPrintersAsync(IReadOnlyList<NetDevice> printers) => RunLocalAsync(printers.Count == 1 ? $"Relevé de {printers[0].Label}" : "Relevé des imprimantes", async (progress, ct) =>
+    public Task<bool> ReadPrintersAsync(IReadOnlyList<NetDevice> printers) => RunLocalAsync(printers.Count == 1 ? $"Relevé de {printers[0].Label}" : "Relevé des imprimantes", async (progress, ct) =>
     {
         var community = Store.PrinterCommunity();
         int done = 0, ok = 0;
@@ -343,6 +345,12 @@ public partial class MainWindow : Window
     async Task CaptureAsync(string dir)
     {
         Directory.CreateDirectory(dir);
+        // Taille normale de la fenêtre, même si l'écran de la machine de compilation est plus petit.
+        Content = null;
+        var canvas = new Canvas();
+        canvas.Children.Add(Root);
+        (Root.Width, Root.Height) = (1340, 840);
+        Content = canvas;
         async Task Shot(string name)
         {
             await Task.Delay(400);

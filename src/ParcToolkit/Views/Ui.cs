@@ -103,9 +103,9 @@ public static class Ui
           <ItemsControl ItemsSource="{Binding Inks}" Focusable="False">
             <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate><DataTemplate>
-              <StackPanel Orientation="Horizontal" Margin="0,0,10,0" ToolTip="{Binding Tip}">
+              <StackPanel Orientation="Horizontal" Margin="0,0,8,0" ToolTip="{Binding Tip}">
                 <TextBlock Text="{Binding Label}" FontWeight="SemiBold" FontSize="12" Width="12" VerticalAlignment="Center"/>
-                <Border Width="42" Height="12" BorderBrush="#9A9A9A" BorderThickness="1" CornerRadius="2" VerticalAlignment="Center" Background="White">
+                <Border Width="28" Height="12" BorderBrush="#9A9A9A" BorderThickness="1" CornerRadius="2" VerticalAlignment="Center" Background="White">
                   <Border Width="{Binding BarWidth}" Background="{Binding Brush}" HorizontalAlignment="Left"/>
                 </Border>
                 <TextBlock Text="{Binding Text}" FontSize="12" Margin="4,0,0,0" MinWidth="34" VerticalAlignment="Center"/>

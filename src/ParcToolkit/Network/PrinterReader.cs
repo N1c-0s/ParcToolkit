@@ -22,7 +22,7 @@ public sealed class Supply
     [JsonIgnore] public string Text => Percent is { } p ? p + " %" : State;
     [JsonIgnore] public string Label => Color.Length > 0 ? Color : "•";
     [JsonIgnore] public string Brush => Color switch { "K" => "#3A3A3A", "C" => "#0098C7", "M" => "#C2257A", "J" => "#D9A900", _ => "#7A7A7A" };
-    [JsonIgnore] public double BarWidth => (Percent ?? 0) * 0.4;
+    [JsonIgnore] public double BarWidth => (Percent ?? 0) * 0.26;
     [JsonIgnore] public string Tip => $"{Name} : {Text}";
 }
 
