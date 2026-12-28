@@ -35,7 +35,7 @@ $argsJson = ConvertTo-Json -InputObject $req.Args -Depth 5 -Compress
 $queue = New-Object 'System.Collections.Concurrent.ConcurrentQueue[string]'
 
 $worker = {
-    param($Computer, $Action, $ArgsJson, $Code, $IsLocalAction, $ForceRemote, $Queue)
+    param($Computer, $Action, $ArgsJson, $Code, $IsLocalAction, $ForceRemote, $Queue, $LocalCode, $PsExec, $ForcePsExec)
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'
     $state = @{ Worst = 0; Ended = $false }
@@ -52,10 +52,19 @@ $worker = {
         Invoke-ParcAction -Computer $computer -Action $action -ArgsJson $argsJson
     }
     $session = $null
+    # Secours sans WinRM : même code, lancé par PsExec ; le résultat revient par un fichier, lu puis supprimé.
+    function Invoke-ByPsExec {
+        . ([scriptblock]::Create($LocalCode))
+        if (-not (Get-SmbPort $Computer 3000)) { throw 'WinRM et le partage de fichiers (445 et 139) sont fermés : aucun chemin vers ce poste.' }
+        $Queue.Enqueue("PTK|$Computer|VIA|psexec")
+        foreach ($l in @(Invoke-CoreByPsExec $Computer $PsExec $Code $Action $ArgsJson)) { Send ([string]$l) }
+    }
     try {
         $short = ($Computer -split '\.')[0]
         if ($IsLocalAction -or ((-not $ForceRemote) -and $short -ieq $env:COMPUTERNAME)) {
             & $run $Code $Computer $Action $ArgsJson | ForEach-Object { Send ([string]$_) }
+        } elseif ($PsExec -and ($ForcePsExec -or -not (& { . ([scriptblock]::Create($LocalCode)); Test-TcpPort $Computer 5985 }))) {
+            Invoke-ByPsExec
         } else {
             $opt = New-PSSessionOption -OpenTimeout 15000 -OperationTimeout 60000 -NoMachineProfile
             $session = New-PSSession -ComputerName $Computer -SessionOption $opt -ErrorAction Stop
@@ -92,7 +101,7 @@ $code = if ($isLocalAction) { $local } else { $core }
 $jobs = @(foreach ($c in @($req.Computers)) {
     $ps = [powershell]::Create()
     $ps.RunspacePool = $pool
-    [void]$ps.AddScript($worker).AddArgument([string]$c).AddArgument([string]$req.Action).AddArgument($argsJson).AddArgument($code).AddArgument($isLocalAction).AddArgument([bool]$req.ForceRemote).AddArgument($queue)
+    [void]$ps.AddScript($worker).AddArgument([string]$c).AddArgument([string]$req.Action).AddArgument($argsJson).AddArgument($code).AddArgument($isLocalAction).AddArgument([bool]$req.ForceRemote).AddArgument($queue).AddArgument($local).AddArgument([string]$req.PsExec).AddArgument([bool]$req.ForcePsExec)
     [pscustomobject]@{ Computer = [string]$c; Ps = $ps; Handle = $ps.BeginInvoke() }
 })
 while (@($jobs | Where-Object { -not $_.Handle.IsCompleted }).Count -gt 0) {

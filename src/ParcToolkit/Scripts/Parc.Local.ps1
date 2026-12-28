@@ -41,7 +41,7 @@ function Get-AdComputers($Computer, $A) {
 }
 
 function Test-Poste($Computer, $A) {
-    $ip = ''; $ping = $false; $user = ''; $state = 'Hors ligne'
+    $ip = ''; $ping = $false; $user = ''; $state = 'Hors ligne'; $rdp = $false
     try { $ip = [string]([System.Net.Dns]::GetHostAddresses($Computer) | Where-Object { $_.AddressFamily -eq 'InterNetwork' } | Select-Object -First 1) } catch { }
     if ((($Computer -split '\.')[0]) -ieq $env:COMPUTERNAME) {
         $state = 'Prêt'
@@ -66,7 +66,9 @@ function Test-Poste($Computer, $A) {
             if (Get-SmbPort $Computer) { $state = 'WinRM fermé' } elseif ($ping) { $state = 'Ping seulement' }
         }
     }
-    'JSON|' + (ConvertTo-Json -InputObject ([pscustomobject]@{ Kind = 'test'; State = $state; Ip = $ip; User = $user }) -Compress)
+    # Joignable vraiment depuis ce PC : un pare-feu peut bloquer le Bureau à distance même s'il est activé.
+    if (@('Hors ligne', 'Inconnu du DNS') -notcontains $state) { $rdp = Test-TcpPort $Computer 3389 1000 }
+    'JSON|' + (ConvertTo-Json -InputObject ([pscustomobject]@{ Kind = 'test'; State = $state; Ip = $ip; User = $user; Rdp = $rdp }) -Compress)
 }
 
 function Get-WinRmScript([string]$Mode, [string[]]$Addresses) {
@@ -97,7 +99,7 @@ Write-Output ('Service WinRM : ' + (Get-Service WinRM).Status)
     return $script.Replace('__LIST__', $list)
 }
 
-function Invoke-PsExec([string]$Computer, [string]$PsExec, [string]$Script) {
+function Invoke-PsExec([string]$Computer, [string]$PsExec, [string]$Script, [int]$Minutes = 3) {
     $enc = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes("`$ProgressPreference='SilentlyContinue';" + $Script))
     $psi = New-Object System.Diagnostics.ProcessStartInfo $PsExec
     $psi.Arguments = "\\$Computer -accepteula -nobanner -n 20 -s -h powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -OutputFormat Text -EncodedCommand $enc"
@@ -108,8 +110,37 @@ function Invoke-PsExec([string]$Computer, [string]$PsExec, [string]$Script) {
     $p = [System.Diagnostics.Process]::Start($psi)
     $out = $p.StandardOutput.ReadToEndAsync()
     $err = $p.StandardError.ReadToEndAsync()
-    if (-not $p.WaitForExit(180000)) { try { $p.Kill() } catch { }; throw 'PsExec n''a pas répondu en 3 minutes.' }
+    if (-not $p.WaitForExit($Minutes * 60000)) { try { $p.Kill() } catch { }; throw "PsExec n'a pas répondu en $Minutes minutes." }
     [pscustomobject]@{ Code = $p.ExitCode; Out = ([string]$out.Result).Trim(); Err = ([string]$err.Result).Trim() }
+}
+
+function Invoke-CoreByPsExec([string]$Computer, [string]$PsExec, [string]$Core, [string]$Action, [string]$ArgsJson) {
+    $name = 'ParcToolkit-' + [guid]::NewGuid().ToString('N')
+    $dir = "\\$Computer\ADMIN$\$name"
+    # Dossier fermé dès sa création : seuls SYSTEM et les administrateurs y ont accès, car son contenu est exécuté en SYSTEM.
+    $acl = New-Object System.Security.AccessControl.DirectorySecurity
+    $acl.SetSecurityDescriptorSddlForm('D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')
+    [void][System.IO.Directory]::CreateDirectory($dir, $acl)
+    try {
+        $utf8 = New-Object System.Text.UTF8Encoding $false
+        [System.IO.File]::WriteAllText("$dir\code.txt", $Core, $utf8)
+        [System.IO.File]::WriteAllText("$dir\args.txt", $ArgsJson, $utf8)
+        $script = @'
+$d = Join-Path $env:SystemRoot '__NAME__'
+$u = New-Object System.Text.UTF8Encoding $false
+$w = New-Object System.IO.StreamWriter "$d\out.txt", $false, $u
+try {
+    . ([scriptblock]::Create([System.IO.File]::ReadAllText("$d\code.txt", $u)))
+    Invoke-ParcAction -Computer $env:COMPUTERNAME -Action '__ACTION__' -ArgsJson ([System.IO.File]::ReadAllText("$d\args.txt", $u)) | ForEach-Object { $w.WriteLine(([string]$_) -replace '[\r\n]+', ' ') }
+} finally { $w.Close() }
+'@
+        $script = $script.Replace('__NAME__', $name).Replace('__ACTION__', ($Action -replace '[^A-Za-z-]', ''))
+        $r = Invoke-PsExec $Computer $PsExec $script $(if ($Action -eq 'Repair-WindowsFiles') { 90 } else { 6 })
+        if (Test-Path -LiteralPath "$dir\out.txt") { [System.IO.File]::ReadAllLines("$dir\out.txt", $utf8) }
+        else { "ERREUR|PsExec a terminé avec le code $($r.Code), sans résultat. $($r.Err)" }
+    } finally {
+        try { [System.IO.Directory]::Delete($dir, $true) } catch { "ATTENTION|Dossier temporaire à supprimer sur le poste : C:\Windows\$name" }
+    }
 }
 
 function Set-WinRmState($Computer, $A, [string]$Mode) {
@@ -136,7 +167,7 @@ function Set-WinRmState($Computer, $A, [string]$Mode) {
         "ERREUR|PsExec a terminé avec le code $($r.Code). $($r.Err) Causes fréquentes : compte sans droits administrateur sur le poste, partage ADMIN$ fermé, antivirus."
         return
     }
-    if ($Mode -eq 'Disable') { 'OK|WinRM désactivé.'; 'JSON|{"Kind":"test","State":"WinRM fermé","Ip":"","User":""}'; return }
+    if ($Mode -eq 'Disable') { 'OK|WinRM désactivé.'; 'JSON|{"Kind":"test","State":"WinRM fermé","Ip":"","User":"","Rdp":false}'; return }
     try { $null = Test-WSMan -ComputerName $Computer -ErrorAction Stop }
     catch { 'ERREUR|Commande passée, mais le poste ne répond pas par WinRM depuis ici. Vérifiez les adresses d''administration dans Réglages et le pare-feu.'; return }
     'OK|WinRM actif et vérifié.'

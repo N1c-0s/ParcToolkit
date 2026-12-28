@@ -24,7 +24,7 @@ public sealed class ParcPage : UserControl
         _main = main;
         var store = main.Store;
         _view = new ListCollectionView(store.Postes) { Filter = o => Accept((Poste)o) };
-        foreach (var s in new[] { "Tous les états", "Prêt", "WinRM fermé", "Ping seulement", "Accès refusé", "Hors ligne", "Inconnu du DNS", "Non testé", "Avec alerte", "Actifs (vus par l'AD, 90 jours)", "Inactifs (plus de 90 jours)", "Même adresse IP" }) _state.Items.Add(s);
+        foreach (var s in new[] { "Tous les états", "Prêt", "WinRM fermé", "Ping seulement", "Accès refusé", "Hors ligne", "Inconnu du DNS", "Non testé", "Avec alerte", "Actifs (vus par l'AD, 90 jours)", "Inactifs (plus de 90 jours)", "Même adresse IP", "Bureau à distance activé", "AnyDesk présent" }) _state.Items.Add(s);
         _state.SelectedIndex = 0;
         System.Windows.Automation.AutomationProperties.SetName(_filter, "Filtrer les postes");
         System.Windows.Automation.AutomationProperties.SetName(_state, "Filtrer par état");
@@ -76,6 +76,8 @@ public sealed class ParcPage : UserControl
                 Ui.Button("Tester la connexion", async () => await main.TestAsync(main.Checked), "Primary"),
                 Ui.Button("Inventorier", async () => await main.InventoryAsync(main.Checked)),
                 Ui.Button("Maintenance…", () => main.ShowPage("Maintenance")),
+                Ui.Button("Envoyer des fichiers", async () => await main.SendFilesAsync(main.Checked)),
+                Ui.Button("Lire les ID AnyDesk", async () => { if (main.Checked.Count == 0) MessageBox.Show(main, "Cochez au moins un poste.", "Parc Toolkit"); else await main.ReadAnyDeskAsync(main.Checked); }),
                 Ui.Button("Activer WinRM (PsExec)", async () => await main.WinRmAsync(main.Checked, true)),
                 Ui.Button("Désactiver WinRM", async () => await main.WinRmAsync(main.Checked, false)) } },
             _count);
@@ -90,7 +92,7 @@ public sealed class ParcPage : UserControl
 
     public void SetFilter(string q) { _state.SelectedIndex = 0; _filter.Text = q; }
 
-    bool Accept(Poste p) => p.Matches(_filter.Text.Trim()) && ((string?)_state.SelectedItem switch { null or "Tous les états" => true, "Avec alerte" => p.AlertCount > 0, "Actifs (vus par l'AD, 90 jours)" => p.DaysSinceLogon <= 90, "Inactifs (plus de 90 jours)" => p.Inactive, "Même adresse IP" => p.SameIp.Length > 0, var s => p.State == s });
+    bool Accept(Poste p) => p.Matches(_filter.Text.Trim()) && ((string?)_state.SelectedItem switch { null or "Tous les états" => true, "Avec alerte" => p.AlertCount > 0, "Actifs (vus par l'AD, 90 jours)" => p.DaysSinceLogon <= 90, "Inactifs (plus de 90 jours)" => p.Inactive, "Même adresse IP" => p.SameIp.Length > 0, "Bureau à distance activé" => p.Inventory?.RemoteDesktop?.Enabled == true || p.RdpOpen == true, "AnyDesk présent" => p.AnyDesk != null, var s => p.State == s });
 
     void Refresh() { _view.Refresh(); Count(); }
 
@@ -139,8 +141,8 @@ public sealed class ParcPage : UserControl
         if (d.ShowDialog(_main) != true) return;
         try
         {
-            Store.WriteCsv(d.FileName, new[] { new[] { "Poste", "État", "Testé le", "Utilisateur", "IP", "MAC", "OU", "Système", "Build", "Fabricant", "Modèle", "N° de série", "RAM (Go)", "C: libre (Go)", "BitLocker", "Office", "Dernier démarrage", "Inventaire du", "Alertes", "Note" } }
-                .Concat(_view.Cast<Poste>().Select(p => { var i = p.Inventory; return new[] { p.Name, p.State, p.Tested, p.User, p.Ip, i == null ? "" : string.Join(", ", i.Networks.Select(n => n.Mac)), p.Ou, p.OsText, i?.Build ?? "", i?.Manufacturer ?? "", i?.Model ?? "", i?.Serial ?? "", i?.RamGB.ToString() ?? "", i?.Disks.FirstOrDefault(x => x.Letter == "C:")?.FreeGB.ToString() ?? "", i?.BitLocker ?? "", i?.OfficeVersion ?? "", i?.LastBoot ?? "", i?.Date ?? "", i == null ? "" : string.Join(" ; ", i.Alerts().Select(a => a.Text)), p.Note }; })));
+            Store.WriteCsv(d.FileName, new[] { new[] { "Poste", "État", "Testé le", "Utilisateur", "IP", "MAC", "OU", "Système", "Build", "Fabricant", "Modèle", "N° de série", "RAM (Go)", "C: libre (Go)", "BitLocker", "Bureau à distance", "AnyDesk", "Office", "Dernier démarrage", "Inventaire du", "Alertes", "Note" } }
+                .Concat(_view.Cast<Poste>().Select(p => { var i = p.Inventory; return new[] { p.Name, p.State, p.Tested, p.User, p.Ip, i == null ? "" : string.Join(", ", i.Networks.Select(n => n.Mac)), p.Ou, p.OsText, i?.Build ?? "", i?.Manufacturer ?? "", i?.Model ?? "", i?.Serial ?? "", i?.RamGB.ToString() ?? "", i?.Disks.FirstOrDefault(x => x.Letter == "C:")?.FreeGB.ToString() ?? "", i?.BitLocker ?? "", i?.RemoteDesktop == null ? "" : i.RemoteDesktop.Enabled ? "Activé" : "Désactivé", p.AnyDesk?.Id ?? "", i?.OfficeVersion ?? "", i?.LastBoot ?? "", i?.Date ?? "", i == null ? "" : string.Join(" ; ", i.Alerts().Select(a => a.Text)), p.Note }; })));
             _main.AddLog(LogLevel.Ok, $"{_view.Count} poste(s) exporté(s) : {d.FileName}");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _main.AddLog(LogLevel.Erreur, ex.Message); }

@@ -26,6 +26,10 @@ public partial class MainWindow : Window
     readonly ObservableCollection<LogEntry> _log = new();
     readonly Dictionary<string, UserControl> _pages = new();
     CancellationTokenSource? _cts;
+    /// <summary>Secours par PsExec accepté pour cette session.</summary>
+    bool _fallback;
+    /// <summary>Postes joints par PsExec pendant l'action en cours : WinRM y reste fermé.</summary>
+    readonly HashSet<string> _via = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Réponse JSON d'un poste (services, processus…), pour la fiche ouverte.</summary>
     public event Action<string, string, JsonElement>? Data;
@@ -45,6 +49,9 @@ public partial class MainWindow : Window
         _pages["Fiche"] = new FichePage(this);
         _pages["Scanner"] = new ScannerPage(this);
         _pages["Imprimantes"] = new PrinterPage(this);
+        _pages["Téléphones IP"] = new DevicePage(this, "Téléphones IP", new[] { "Téléphone IP", "IPBX / Serveur SIP" }, "téléphone", true, false, ("Chercher sur le réseau", "Détecter les téléphones IP (SIP, SCCP)"), ("Chercher le standard (IPBX)", "IPBX / serveurs SIP (Asterisk, 3CX, FreePBX)"));
+        _pages["Caméras"] = new DevicePage(this, "Caméras", new[] { "Caméra IP" }, "caméra", false, true, ("Chercher sur le réseau", "Détecter les caméras IP et NVR"), ("Chercher en ONVIF", "Caméras ONVIF (WS-Discovery, broadcast)"));
+        _pages["Bornes Wi-Fi"] = new DevicePage(this, "Bornes Wi-Fi", new[] { "Borne Wi-Fi" }, "borne Wi-Fi", false, false, ("Chercher sur le réseau", "Détecter les bornes Wi-Fi"));
         _pages["Switchs"] = new SwitchPage(this);
         _pages["Maintenance"] = new MaintenancePage(this);
         _pages["Journal"] = new JournalPage(this);
@@ -129,6 +136,23 @@ public partial class MainWindow : Window
         if (_cts != null) { MessageBox.Show(this, "Une action est déjà en cours.", "Parc Toolkit"); return false; }
         if (computers.Count == 0) { MessageBox.Show(this, "Cochez au moins un poste dans la page Parc.", "Parc Toolkit"); return false; }
         var complete = false;
+        var psexec = "";
+        if (engine is not ("Get-AdComputers" or "Test-Poste" or "Enable-WinRm" or "Disable-WinRm") && computers.Count(c => Store.Find(c)?.State == "WinRM fermé") is > 0 and var closed)
+        {
+            if (!_fallback)
+            {
+                var a = MessageBox.Show(this, $"WinRM est fermé sur {closed} poste(s) choisi(s).\n\nPasser par PsExec pour ceux-là ? C'est plus lent, et l'antivirus peut le signaler.\n\nOui : utiliser PsExec, jusqu'à la fermeture de l'application.\nNon : essayer seulement WinRM.", title, MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+                if (a == MessageBoxResult.Cancel) return false;
+                _fallback = a == MessageBoxResult.Yes;
+            }
+            if (_fallback)
+            {
+                if (await PsExecTool.GetAsync(this) is not { } exe) return false;
+                psexec = exe;
+                if (_cts != null) { MessageBox.Show(this, "Une action est déjà en cours.", "Parc Toolkit"); return false; }
+            }
+        }
+        _via.Clear();
         _cts = new CancellationTokenSource();
         CancelButton.IsEnabled = true;
         var done = 0;
@@ -152,6 +176,7 @@ public partial class MainWindow : Window
                 if (Store.Find(l.Computer) is { } p) { p.Changed(); PosteChanged?.Invoke(p); }
                 return;
             }
+            if (l.Kind == "VIA") { _via.Add(l.Computer); AddLog(LogLevel.Info, "WinRM fermé : passage par PsExec…", l.Computer); return; }
             if (l.Kind == "JSON") { OnJson(l.Computer, l.Text); return; }
             var level = l.Kind switch { "OK" => LogLevel.Ok, "ATTENTION" => LogLevel.Attention, "ERREUR" => LogLevel.Erreur, _ => LogLevel.Info };
             if (level != LogLevel.Info) last[l.Computer] = l.Text;
@@ -159,7 +184,7 @@ public partial class MainWindow : Window
         }
         try
         {
-            await Engine.RunAsync(engine, computers, args, throttle ?? Store.Settings.Throttle, l => Dispatcher.BeginInvoke(() => OnLine(l)), _cts.Token);
+            await Engine.RunAsync(engine, computers, args, throttle ?? Store.Settings.Throttle, psexec, l => Dispatcher.BeginInvoke(() => OnLine(l)), _cts.Token);
             // Laisse passer les dernières lignes déjà en file avant de faire le bilan.
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
             Store.RefreshSameIp();
@@ -181,7 +206,7 @@ public partial class MainWindow : Window
 
     /// <summary>Travail réseau fait depuis ce PC (nmap, SNMP) : une seule action à la fois, bouton Arrêter actif.</summary>
     /// <returns>true si le travail est allé au bout sans être arrêté.</returns>
-    public async Task<bool> RunLocalAsync(string title, Func<IProgress<string>, CancellationToken, Task<(string Status, string Details)>> work)
+    public async Task<bool> RunLocalAsync(string title, Func<IProgress<string>, CancellationToken, Task<(string Status, string Details)>> work, bool record = true)
     {
         if (App.Demo) { AddLog(LogLevel.Info, $"Démonstration : « {title} » n'est pas lancé."); return false; }
         if (_cts != null) { MessageBox.Show(this, "Une action est déjà en cours.", "Parc Toolkit"); return false; }
@@ -200,7 +225,7 @@ public partial class MainWindow : Window
         catch (Exception ex) { (status, details) = ("ERREUR", ex.Message); }
         finally { _cts.Dispose(); _cts = null; CancelButton.IsEnabled = false; BusyText.Text = ""; }
         AddLog(status switch { "OK" => LogLevel.Ok, "ERREUR" => LogLevel.Erreur, _ => LogLevel.Attention }, details);
-        Store.AddJournal(new JournalEntry { Time = DateTime.Now, Technician = Store.Settings.Technician, Computer = "Réseau", Action = title, Status = status, Details = details });
+        if (record) Store.AddJournal(new JournalEntry { Time = DateTime.Now, Technician = Store.Settings.Technician, Computer = "Réseau", Action = title, Status = status, Details = details });
         NetworkChanged?.Invoke();
         return status != "ARRÊTÉE";
     }
@@ -230,6 +255,112 @@ public partial class MainWindow : Window
         });
         return (ok == printers.Count ? "OK" : ok == 0 ? "ERREUR" : "ATTENTION", $"{ok} imprimante(s) lue(s) sur {printers.Count}.");
     });
+
+    /// <summary>Quels appareils répondent maintenant : ping, sinon page web.</summary>
+    public Task CheckOnlineAsync(IReadOnlyList<NetDevice> l, string what) => RunLocalAsync("Vérification : " + what, async (progress, ct) =>
+    {
+        int done = 0, up = 0;
+        await Parallel.ForEachAsync(l, new ParallelOptions { MaxDegreeOfParallelism = 24 }, async (d, _) =>
+        {
+            if (ct.IsCancellationRequested) return;
+            var ok = false;
+            try { using var p = new System.Net.NetworkInformation.Ping(); ok = (await p.SendPingAsync(d.Ip, 1000)).Status == System.Net.NetworkInformation.IPStatus.Success; }
+            catch (System.Net.NetworkInformation.PingException) { }
+            var web = !ok || d.Web.Length == 0 ? await WebAccess.ProbeAsync(d.Ip) : "";
+            await Dispatcher.InvokeAsync(() =>
+            {
+                if (web.Length > 0) { d.Web = web; ok = true; }
+                d.Online = ok ? "Oui" : "Non";
+                if (ok) { d.Seen = DateTime.Now; up++; }
+                progress.Report($"{++done} / {l.Count}");
+            });
+        });
+        return ("OK", $"{up} sur {l.Count} répondent.");
+    }, false);
+
+    /// <summary>Lit l'identifiant AnyDesk par C$, sans WinRM.</summary>
+    public Task ReadAnyDeskAsync(IReadOnlyList<Poste> l) => RunLocalAsync("Lecture des identifiants AnyDesk", async (progress, ct) =>
+    {
+        int done = 0, found = 0, failed = 0;
+        await Parallel.ForEachAsync(l, new ParallelOptions { MaxDegreeOfParallelism = 16 }, async (p, _) =>
+        {
+            if (ct.IsCancellationRequested) return;
+            var problem = "";
+            (string Id, string Alias, bool Portable) r = default;
+            try { if (await AdminShare.ReachableAsync(p.Name, ct)) r = await Task.Run(() => AnyDeskConf.Read(p.Name)); else problem = "Éteint, ou partage de fichiers fermé (445 et 139)."; }
+            catch (UnauthorizedAccessException) { problem = "Accès refusé au partage C$."; }
+            catch (IOException e) { problem = e.Message; }
+            await Dispatcher.InvokeAsync(() =>
+            {
+                progress.Report($"{++done} / {l.Count}");
+                if (problem.Length > 0) { failed++; AddLog(LogLevel.Attention, problem, p.Name); return; }
+                if (string.IsNullOrEmpty(r.Id)) { p.AnyDesk = null; AddLog(LogLevel.Info, "AnyDesk absent, ou jamais lancé.", p.Name); }
+                else { found++; p.AnyDesk = new AnyDeskInfo { Id = r.Id, Alias = r.Alias, Portable = r.Portable, Version = p.AnyDesk?.Version ?? "", Running = p.AnyDesk?.Running ?? false }; AddLog(LogLevel.Ok, $"AnyDesk {r.Id}", p.Name); }
+                p.Changed(); PosteChanged?.Invoke(p);
+            });
+        });
+        Store.SaveParc();
+        return (failed == 0 ? "OK" : "ATTENTION", $"{found} identifiant(s) lu(s) sur {l.Count}" + (failed > 0 ? $", {failed} poste(s) injoignable(s)." : "."));
+    });
+
+    public void OpenAnyDesk(Poste p)
+    {
+        if (p.AnyDesk?.Id is not { Length: > 0 } id || !id.All(char.IsAsciiDigit)) return;
+        if (App.Demo) { AddLog(LogLevel.Info, $"Démonstration : ouvrirait AnyDesk vers {id}."); return; }
+        var exe = new[] { Store.Settings.AnyDeskPath }.Concat(new[] { Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.ProgramFiles }.SelectMany(f =>
+        {
+            var root = Environment.GetFolderPath(f);
+            return Directory.Exists(root) ? Directory.GetDirectories(root, "AnyDesk*").SelectMany(d => Directory.GetFiles(d, "AnyDesk*.exe")) : Array.Empty<string>();
+        })).FirstOrDefault(File.Exists);
+        if (exe == null) { MessageBox.Show(this, $"AnyDesk n'est pas installé sur ce PC.\n\nIdentifiant du poste : {id}\n\nSi vous utilisez la version portable, indiquez son chemin dans Réglages.", "AnyDesk"); return; }
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo(exe) { UseShellExecute = false };
+            psi.ArgumentList.Add(id);
+            System.Diagnostics.Process.Start(psi);
+            Store.AddJournal(new JournalEntry { Time = DateTime.Now, Technician = Store.Settings.Technician, Computer = p.Name, Action = "Connexion AnyDesk", Status = "OK", Details = "Ouverte vers " + id });
+        }
+        catch (System.ComponentModel.Win32Exception ex) { AddLog(LogLevel.Erreur, "AnyDesk : " + ex.Message, p.Name); }
+    }
+
+    public async Task SetRemoteDesktopAsync(IReadOnlyList<Poste> l, bool enable)
+    {
+        var addr = (Store.Settings.AdminAddresses ?? "").Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+        if (enable && addr.Length == 0) { MessageBox.Show(this, "Indiquez d'abord les adresses d'administration dans Réglages : l'accès leur sera réservé.", "Parc Toolkit"); return; }
+        var title = enable ? "Activer le Bureau à distance" : "Désactiver le Bureau à distance";
+        var effect = enable
+            ? $"Le Bureau à distance sera activé, avec authentification avant l'ouverture de session, et réservé à {string.Join(", ", addr)}.\nAvec ESET Endpoint Security, il faut aussi une règle ESET : entrant, TCP 3389, depuis cette adresse."
+            : "Plus personne ne pourra ouvrir de Bureau à distance sur ces postes, y compris un utilisateur qui s'en sert de l'extérieur.";
+        if (ConfirmDialog.Ask(this, title, effect, l.Select(p => p.Name).ToList(), !enable) is not { } names) return;
+        if (await RunAsync(title, "Set-RemoteDesktop", names, new { Enable = enable, Addresses = addr }, true)) await RunAsync("Test de connexion", "Test-Poste", names, new { }, false, 24);
+    }
+
+    /// <summary>Copie de fichiers vers plusieurs postes, par C$ : WinRM n'est pas nécessaire.</summary>
+    public async Task SendFilesAsync(IReadOnlyList<Poste> l)
+    {
+        if (l.Count == 0) { MessageBox.Show(this, "Cochez au moins un poste dans la page Parc.", "Parc Toolkit"); return; }
+        if (SendDialog.Ask(this, l) is not { } o) return;
+        var postes = o.FirstOnly ? l.Take(1).ToList() : l;
+        await RunLocalAsync("Envoi de fichiers", async (progress, ct) =>
+        {
+            var sender = new FileSender();
+            int done = 0, ok = 0;
+            var names = string.Join(", ", o.Files.Select(Path.GetFileName));
+            await Parallel.ForEachAsync(postes, new ParallelOptions { MaxDegreeOfParallelism = 4 }, async (p, _) =>
+            {
+                if (ct.IsCancellationRequested) return;
+                var r = await AdminShare.ReachableAsync(p.Name, ct) ? await Task.Run(() => sender.SendAsync(p.Name, p.User, o.Files, o.Target, o.Folder, o.Replace, ct)) : new SendResult(false, "Éteint, ou partage de fichiers fermé (445 et 139).");
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    if (r.Ok) ok++;
+                    AddLog(r.Ok ? LogLevel.Ok : LogLevel.Erreur, r.Message, p.Name);
+                    Store.AddJournal(new JournalEntry { Time = DateTime.Now, Technician = Store.Settings.Technician, Computer = p.Name, Action = "Envoi de fichiers", Status = r.Ok ? "OK" : "ERREUR", Details = $"{names} : {r.Message}" });
+                    progress.Report($"{++done} / {postes.Count}");
+                });
+            });
+            return (ok == postes.Count ? "OK" : ok == 0 ? "ERREUR" : "ATTENTION", $"{ok} poste(s) servi(s) sur {postes.Count}.");
+        }, false);
+    }
 
     /// <summary>Ouvre la page d'administration d'un appareil, en http ou https selon ce qui répond.</summary>
     public async Task OpenWebAsync(NetDevice d)
@@ -274,16 +405,19 @@ public partial class MainWindow : Window
             {
                 poste.State = j.GetProperty("State").GetString() ?? "";
                 poste.User = j.GetProperty("User").GetString() ?? "";
+                poste.RdpOpen = j.TryGetProperty("Rdp", out var rdp) ? rdp.GetBoolean() : null;
                 if (j.GetProperty("Ip").GetString() is { Length: > 0 } ip) poste.Ip = ip;
                 poste.Tested = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
             }
             else if (kind == "inventory")
             {
                 poste.Inventory = j.Deserialize<Inventory>();
-                poste.State = "Prêt";
+                if (!_via.Contains(computer)) poste.State = "Prêt";
                 poste.User = poste.Inventory?.User ?? "";
+                poste.AnyDesk = poste.Inventory?.AnyDesk;
                 poste.Tested = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
             }
+            else if (kind == "rdp") { if (poste.Inventory != null) poste.Inventory.RemoteDesktop = j.GetProperty("RemoteDesktop").Deserialize<RemoteDesktopInfo>(); poste.RdpOpen = null; }
             else if (kind == "health" && poste.Inventory is { } inv && j.Deserialize<Inventory>() is { } h)
             {
                 (inv.LastBoot, inv.RebootPending, inv.User, inv.Disks, inv.PhysicalDisks, inv.Antivirus) = (h.LastBoot, h.RebootPending, h.User, h.Disks, h.PhysicalDisks, h.Antivirus);
@@ -370,6 +504,10 @@ public partial class MainWindow : Window
         OpenDevice(Store.Network.Devices.First(d => d.Type == "Téléphone IP")); await Shot("04-fiche-telephone");
         OpenDevice(Store.Network.Devices.First(d => d.IsPrinter)); await Shot("05-fiche-imprimante");
         ShowPage("Imprimantes"); await Shot("06-imprimantes");
+        ShowPage("Téléphones IP"); await Shot("13-telephones");
+        ShowPage("Caméras"); await Shot("14-cameras");
+        ShowPage("Bornes Wi-Fi"); await Shot("15-bornes");
+        SendDialog.Preview(this, Checked, Path.Combine(dir, "16-envoi.png"));
         ShowPage("Scanner"); await Shot("07-scanner");
         ShowPage("Switchs"); await Shot("08-switchs");
         ((SwitchPage)_pages["Switchs"]).ShowSetup(); await Shot("09-snmp");

@@ -86,6 +86,10 @@ namespace ParcToolkit.Network
                 "-sU -p 161 --script snmp-sysdescr,snmp-info",
                 "Trouve les équipements qui répondent en SNMP avec la community par défaut « public » (à corriger !)."),
 
+            new ScanProfile("Bornes Wi-Fi", "Détecter les bornes Wi-Fi",
+                "-sS -sU -p T:22,80,443,8080,8443,U:161,U:10001 -sV --version-light --script http-title,snmp-sysdescr",
+                "Cherche l'administration web, SSH, SNMP et la découverte Ubiquiti (10001). Reconnues par leur fabricant, leur nom ou leur page (UniFi, FortiAP, Aruba, Ruckus, Aironet...). Si une borne est prise pour un switch, corrigez son type dans sa fiche."),
+
             // --- Serveurs ---
             new ScanProfile("Postes & serveurs", "Postes et serveurs Windows",
                 "-sS -p 135,139,445,3389,5985 --script smb-os-discovery,smb-protocols,rdp-ntlm-info",
@@ -168,6 +172,7 @@ namespace ParcToolkit.Network
         static readonly string[] PbxProducts = { "asterisk", "3cx", "freepbx", "freeswitch", "kamailio", "opensips", "issabel", "wildix", "xivo" };
         static readonly string[] PrinterVendors = { "brother", "canon", "seiko epson", "epson", "kyocera", "ricoh", "xerox", "lexmark",
             "konica minolta", "sharp", "toshiba tec", "oki data", "zebra", "sindoh" };
+        static readonly string[] WifiVendors = { "ruckus", "aerohive", "cambium", "engenius", "mist systems" };
         static readonly string[] NetVendors = { "cisco", "ubiquiti", "mikrotik", "routerboard", "aruba", "hewlett packard enterprise",
             "juniper", "fortinet", "netgear", "tp-link", "d-link", "zyxel", "ruckus", "extreme networks", "allied telesis", "sophos",
             "palo alto", "meraki", "huawei", "draytek", "watchguard", "stormshield", "netgate", "edgecore", "cambium", "teltonika" };
@@ -191,6 +196,9 @@ namespace ParcToolkit.Network
                 d.Open("tcp", 10554) || d.Open("tcp", 37777) || d.Open("tcp", 34567) || d.Open("udp", 3702))
                 return "Caméra IP";
 
+            if (Has(v, WifiVendors) || Regex.IsMatch(v + " " + prod, @"\b(uap|u6|u7|unifi ap|fortiap|fap-?\w*|aironet|air-\w+|access point|wi-?fi|instant ap|ap\d{3,4}\w*)\b"))
+                return "Borne Wi-Fi";
+
             if (Has(v, PhoneVendors) || sip || d.Open("tcp", 2000) || (v.Contains("cisco") && prod.Contains("sip")))
                 return "Téléphone IP";
 
@@ -213,7 +221,7 @@ namespace ParcToolkit.Network
         }
 
         public static readonly string[] Types = { "Tous les types", "Caméra IP", "Téléphone IP", "IPBX / Serveur SIP", "Serveur DHCP",
-            "Imprimante", "Équipement réseau", "Contrôleur de domaine", "Windows", "Linux / Unix", "Appareil web", "Inconnu" };
+            "Imprimante", "Borne Wi-Fi", "Équipement réseau", "Contrôleur de domaine", "Windows", "Linux / Unix", "Appareil web", "Inconnu" };
     }
 
     // ------------------------------------------------------------------

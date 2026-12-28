@@ -94,6 +94,38 @@ Check("type choisi à la main gardé, https retenu", n2.Devices[1] is { Type: "I
 Check("nouvel appareil signalé", n2.Devices[1].IsNew);
 Check("recherche MAC toutes écritures", MacAddress.Contains("02:00:5E:00:00:90", "0200.5e00.0090") && MacAddress.Contains("02:00:5E:00:00:90", "5e-00-00") && !MacAddress.Contains("19:21:68:10:00:00", "192.168.10"));
 var lib = new List<NmapScript> { new() { Name = "smb-brute", Categories = { "intrusive", "brute" } }, new() { Name = "http-title", Categories = { "safe" } } };
+string TypeOf(string vendor, string host = "") => Classifier.Classify(new NmapHost { Vendor = vendor, Hostname = host });
+Check("bornes Wi-Fi reconnues", TypeOf("Ruckus Wireless") == "Borne Wi-Fi" && TypeOf("Fortinet", "FAP-231F") == "Borne Wi-Fi" && TypeOf("Fortinet", "FGT60F") == "Équipement réseau" && TypeOf("Yealink", "tel-204") == "Téléphone IP", TypeOf("Fortinet", "FAP-231F"));
+
+Check("AnyDesk : identifiant seul", AnyDeskConf.Parse(new[] { "ad.anynet.pwd_hash=SECRET", "ad.anynet.id=987654321", "ad.anynet.alias=pc@ad" }) == ("987654321", "pc@ad") && AnyDeskConf.Parse(new[] { "ad.anynet.id=12 & calc" }).Id == "");
+foreach (var bad in new[] { @"C:\Windows", @"c:\WINDOWS\Temp", @"C:\Windows. \x", @"C:\WINDOW~1\x", @"C:\Temp\..\Windows", @"Temp", @"\\srv\part", @"C:\a|b", @"C:\Temp\x:y" })
+    Check("destination refusée " + bad, FileSender.CheckFolder(bad) != null);
+Check("destination acceptée", FileSender.CheckFolder(@"C:\Outils\Modèles") == null && FileSender.CheckFolder(@"D:\") == null);
+{
+    var root = Directory.CreateTempSubdirectory("ptk").FullName;
+    string Root(string pc, char drive) => Path.Combine(root, pc, drive.ToString());
+    foreach (var pc in new[] { "PC1", "PC2" }) Directory.CreateDirectory(Path.Combine(root, pc, "C", "Users", "Public", "Desktop"));
+    Directory.CreateDirectory(Path.Combine(root, "PC1", "C", "Users", "c.leroy.DOM", "Desktop"));
+    var src = Path.Combine(root, "note.txt"); File.WriteAllText(src, "nouveau");
+    var old = Path.Combine(root, "PC2", "C", "Users", "Public", "Desktop", "note.txt"); File.WriteAllText(old, "ancien");
+    var send = new FileSender(Root);
+    var a = await send.SendAsync("PC1", "", new[] { src }, FileTarget.PublicDesktop, "", false, default);
+    Check("fichier envoyé", a.Ok && File.ReadAllText(Path.Combine(root, "PC1", "C", "Users", "Public", "Desktop", "note.txt")) == "nouveau", a.Message);
+    var b = await send.SendAsync("PC2", "", new[] { src }, FileTarget.PublicDesktop, "", false, default);
+    Check("fichier existant gardé", File.ReadAllText(old) == "ancien" && b.Message.Contains("déjà"), b.Message);
+    var c = await send.SendAsync("PC2", "", new[] { src }, FileTarget.PublicDesktop, "", true, default);
+    Check("remplacement : ancien renommé", c.Ok && File.ReadAllText(old) == "nouveau" && Directory.GetFiles(Path.GetDirectoryName(old)!).Length == 2, c.Message);
+    var u = await send.SendAsync("PC1", @"DOM\c.leroy", new[] { src }, FileTarget.UserDesktop, "", false, default);
+    Check("Bureau de l'utilisateur, profil suffixé du domaine", u.Ok && File.Exists(Path.Combine(root, "PC1", "C", "Users", "c.leroy.DOM", "Desktop", "note.txt")), u.Message);
+    var x = await send.SendAsync("PC2", "", new[] { src }, FileTarget.UserDesktop, "", false, default);
+    Check("Bureau sans utilisateur connu : refus clair", !x.Ok && x.Message.Contains("utilisateur"), x.Message);
+    var y = await send.SendAsync("PC1", "", new[] { src }, FileTarget.Folder, @"C:\Outils\Neuf", false, default);
+    Check("dossier créé au besoin", y.Ok && File.Exists(Path.Combine(root, "PC1", "C", "Outils", "Neuf", "note.txt")), y.Message);
+    var w = await send.SendAsync("PC1", "", new[] { src }, FileTarget.Folder, @"C:\Windows\Temp", false, default);
+    Check("C:\\Windows refusé même en direct", !w.Ok, w.Message);
+    Check("aucun fichier partiel", Directory.GetFiles(root, "*.ptk-partiel", SearchOption.AllDirectories).Length == 0);
+    Directory.Delete(root, true);
+}
 Check("scripts intrusifs repérés", NmapRunner.RiskyScripts("-p 445 --script=smb-*,http-title", lib).SequenceEqual(new[] { "smb-brute" }) && NmapRunner.RiskyScripts("--script vuln", lib).Count == 1 && NmapRunner.RiskyScripts("--script http-title", lib).Count == 0);
 Check("arguments nmap", NmapRunner.BuildArgs(ScanProfiles.All[0], "192.0.2.0/24") == "-sn -PR -PE -PS22,80,443,3389 -PA80 -T4 192.0.2.0/24", NmapRunner.BuildArgs(ScanProfiles.All[0], "192.0.2.0/24"));
 

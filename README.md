@@ -16,7 +16,7 @@ Application Windows pour gérer un parc de postes du domaine par WinRM, sans age
 
 L'exécutable n'est pas signé : SmartScreen peut demander « Informations complémentaires » > « Exécuter quand même ».
 
-## Ce que fait la version 0.3
+## Ce que fait la version 0.4
 
 | Page | Contenu |
 |---|---|
@@ -26,6 +26,7 @@ L'exécutable n'est pas signé : SmartScreen peut demander « Informations compl
 | Imprimantes | Page d'administration en un clic, encres, compteur, état, en SNMP lecture seule ; ajout par IP ou par le scanner |
 | Fiche | Téléphones, imprimantes et autres appareils : lien, port de switch, emplacement, note. Postes : Système, matériel, disques, réseau, sécurité, switch et port où il est branché, logiciels, services, processus, historique, note |
 | Scanner | nmap : découverte, caméras, téléphones, DHCP pirate, imprimantes… ; appareils nouveaux depuis une référence. Demande [nmap avec Npcap](https://nmap.org/download.html#windows) et, pour les MAC, les droits administrateur |
+| Téléphones IP, Caméras, Bornes Wi-Fi | Une page par famille : recherche adaptée, page d'administration en un clic, port de switch, qui répond |
 | Switchs | Ports, VLAN, PoE, appareil branché, ports libres depuis N jours, en SNMP v2c ou v3 lecture seule ; commandes Cisco prêtes à coller |
 | Maintenance | Erreurs 24 h, fichiers temporaires, spouleur, DISM + SFC, DNS, GPO, message, redémarrage |
 | Journal | Chaque action, poste par poste, avec le technicien ; export CSV |
@@ -37,6 +38,12 @@ L'exécutable n'est pas signé : SmartScreen peut demander « Informations compl
 - **Ping seulement** : l'adresse répond, mais rien d'autre. Pare-feu fermé, ou DNS périmé qui désigne un autre appareil. PsExec ne marchera pas : passer par la GPO.
 - **Accès refusé** : WinRM répond, mais la lecture échoue avec ce compte.
 - **Hors ligne** / **Inconnu du DNS**.
+
+### Sans WinRM
+
+- **Fichiers** (fiche) et **Envoyer des fichiers** (Parc) passent par `C$` : port 445 ou 139. Un fichier déjà présent est gardé, ou renommé en `.old_<date>` si vous demandez le remplacement. `C:\Windows` est refusé.
+- **Identifiant AnyDesk** : lu par `C$` ou par l'inventaire. Seuls l'identifiant et l'alias sont lus, jamais le mot de passe.
+- **Secours PsExec** : si WinRM est fermé, l'application propose de lancer la même action par PsExec. Le code et le résultat passent par un dossier `C:\Windows\ParcToolkit-…` réservé aux administrateurs, supprimé à la fin.
 
 ## Sécurité
 

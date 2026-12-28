@@ -73,6 +73,8 @@ public sealed class NetDevice
     public string Web { get; set; } = "";
     public PrinterStatus? Printer { get; set; }
     public string PrinterProblem { get; set; } = "";
+    [JsonIgnore] public string Online { get; set; } = "";
+    [JsonIgnore] public string Behind { get; set; } = "";
     [JsonIgnore] public bool IsPrinter => Type == "Imprimante";
     [JsonIgnore] public string Label => Host.Length > 0 ? Host : Ip;
     [JsonIgnore] public string PlaceText => Place.Length > 0 ? Place : Printer?.Location ?? "";
@@ -133,6 +135,7 @@ public sealed class NetworkData
         {
             d.IsNew = Reference != null && !Reference.Contains(Key(d));
             var l = d.Mac.Length > 0 ? Locate(new[] { d.Mac }) : null;
+            d.Behind = l is { Certain: true } ? string.Join(", ", l.Port.Macs.Where(m => m != l.Mac).Take(3).Select(m => m.Host.Length > 0 ? m.Host : m.Ip.Length > 0 ? m.Ip : m.Mac)) : "";
             d.PluggedInto = l == null ? "" : (l.Certain ? "" : "vers ") + $"{l.Port.Switch} {l.Port.Name}";
         }
     }

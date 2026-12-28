@@ -26,6 +26,68 @@ function Get-Software {
         Sort-Object Name, Version -Unique
 }
 
+function Get-RemoteDesktop {
+    $base = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
+    $deny = (Get-ItemProperty $base).fDenyTSConnections
+    $policy = (Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services' -ErrorAction SilentlyContinue).fDenyTSConnections
+    $tcp = Get-ItemProperty "$base\WinStations\RDP-Tcp"
+    $edition = [string](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').EditionID
+    [pscustomobject]@{
+        Enabled = [bool]($(if ($null -ne $policy) { $policy } else { $deny }) -eq 0); ByPolicy = [bool]($null -ne $policy)
+        Nla = [bool]($tcp.UserAuthentication -eq 1); Port = [int]$tcp.PortNumber; Supported = [bool]($edition -notlike 'Core*')
+    }
+}
+
+function Set-RemoteDesktop($A) {
+    $rule = 'ParcToolkit-RDP'
+    if ((Get-CimInstance Win32_OperatingSystem).ProductType -ne 1 -and -not $A.AllowServer) { 'ERREUR|Serveur : son Bureau à distance n''est pas modifié depuis ici.'; return }
+    $now = Get-RemoteDesktop
+    if ($now.ByPolicy) { 'ERREUR|Réglage imposé par une GPO : modifiez-le dans la GPO « Services Bureau à distance ».'; return }
+    $base = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
+    if ($A.Enable) {
+        if (-not $now.Supported) { 'ERREUR|Windows Famille ne peut pas recevoir de Bureau à distance.'; return }
+        $addr = @($A.Addresses | Where-Object { $_ })
+        if (-not $addr.Count) { 'ERREUR|Indiquez d''abord les adresses d''administration dans Réglages.'; return }
+        if (@($addr | Where-Object { $_ -notmatch '^\d{1,3}(\.\d{1,3}){3}(/\d{1,2})?$' }).Count) { 'ERREUR|Adresse d''administration invalide.'; return }
+        # Pare-feu et authentification d'abord : l'accès ne s'ouvre qu'une fois protégé.
+        Get-NetFirewallRule -Name $rule -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+        $null = New-NetFirewallRule -Name $rule -DisplayName 'Bureau à distance (ParcToolkit)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort $now.Port -RemoteAddress $addr -ErrorAction Stop
+        Set-ItemProperty "$base\WinStations\RDP-Tcp" -Name UserAuthentication -Value 1 -ErrorAction Stop
+        Set-ItemProperty $base -Name fDenyTSConnections -Value 0 -ErrorAction Stop
+        "OK|Bureau à distance activé, réservé à $($addr -join ', ')."
+        $wide = @(Get-NetFirewallRule -Group '@FirewallAPI.dll,-28752' -ErrorAction SilentlyContinue | Where-Object { $_.Enabled -eq 'True' })
+        if ($wide.Count) { 'ATTENTION|Les règles Windows d''origine du Bureau à distance sont aussi actives : d''autres PC du réseau peuvent se connecter.' }
+    } else {
+        Set-ItemProperty $base -Name fDenyTSConnections -Value 1 -ErrorAction Stop
+        Get-NetFirewallRule -Name $rule -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+        'OK|Bureau à distance désactivé. Une session déjà ouverte n''est pas coupée.'
+    }
+    ConvertTo-Line ([pscustomobject]@{ Kind = 'rdp'; RemoteDesktop = Get-RemoteDesktop })
+}
+
+function Get-AnyDesk {
+    # Seuls l'identifiant et l'alias sont lus : jamais le mot de passe ni les autres réglages.
+    $svc = Get-CimInstance Win32_Service | Where-Object { $_.Name -like 'AnyDesk*' } | Select-Object -First 1
+    $exe = if ($svc -and $svc.PathName -match '^"?(.+?\.exe)') { $Matches[1] } else { '' }
+    $confs = @(Get-ChildItem "$env:ProgramData\AnyDesk" -Filter system.conf -Recurse -Depth 1 -ErrorAction SilentlyContinue)
+    $portable = $false
+    if (-not $confs.Count) {
+        $confs = @(Get-CimInstance Win32_UserProfile -Filter 'Special=FALSE' | ForEach-Object { Get-Item "$($_.LocalPath)\AppData\Roaming\AnyDesk\system.conf" -ErrorAction SilentlyContinue })
+        $portable = [bool]$confs.Count
+    }
+    if (-not $svc -and -not $confs.Count) { return $null }
+    $id = ''; $alias = ''
+    foreach ($f in @($confs | Sort-Object LastWriteTime -Descending)) {
+        foreach ($l in @(Get-Content -LiteralPath $f.FullName -ErrorAction SilentlyContinue)) {
+            if (-not $id -and $l -match '^ad\.anynet\.id=(\d{6,12})\s*$') { $id = $Matches[1] }
+            if (-not $alias -and $l -match '^ad\.anynet\.alias=([\w.@-]{1,80})\s*$') { $alias = $Matches[1] }
+        }
+        if ($id) { break }
+    }
+    [pscustomobject]@{ Id = $id; Alias = $alias; Portable = $portable; Running = [bool]($svc.State -eq 'Running')
+        Version = [string](Get-Try { if ($exe) { (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion.Trim() } }) }
+}
+
 function Get-Inventory($A) {
     'INFO|Lecture de l''inventaire...'
     $cs = Get-CimInstance Win32_ComputerSystem
@@ -61,6 +123,7 @@ function Get-Inventory($A) {
         Installed = Get-DateText $os.InstallDate 'yyyy-MM-dd'; LastBoot = Get-DateText $os.LastBootUpTime
         LastUpdate = Get-DateText $fix 'yyyy-MM-dd'; RebootPending = [bool]$reboot
         User = [string](Get-Try { Get-OpenUser }); BitLocker = $bl; Antivirus = $av
+        RemoteDesktop = Get-Try { Get-RemoteDesktop } $null; AnyDesk = Get-Try { Get-AnyDesk } $null
         Office = [string]$c2r.ProductReleaseIds; OfficeVersion = [string]$c2r.VersionToReport
         Disks = $disks; PhysicalDisks = $phys; Networks = $nets; Software = @(Get-Software)
     })
@@ -202,7 +265,7 @@ function Stop-PosteRestart($A) {
     if ($LASTEXITCODE -eq 0) { 'OK|Redémarrage annulé.' } elseif ($LASTEXITCODE -eq 1116) { 'ATTENTION|Aucun redémarrage n''était prévu.' } else { "ERREUR|$out" }
 }
 
-$ParcActions = @('Get-Inventory', 'Get-Health', 'Get-ServiceList', 'Get-ProcessList', 'Set-ServiceState', 'Stop-OneProcess', 'Show-RecentErrors',
+$ParcActions = @('Get-Inventory', 'Get-Health', 'Set-RemoteDesktop', 'Get-ServiceList', 'Get-ProcessList', 'Set-ServiceState', 'Stop-OneProcess', 'Show-RecentErrors',
     'Clear-TempFiles', 'Clear-DnsCache', 'Update-GroupPolicy', 'Clear-PrintQueue', 'Repair-WindowsFiles', 'Send-UserMessage', 'Restart-Poste', 'Stop-PosteRestart')
 
 function Invoke-ParcAction([string]$Computer, [string]$Action, [string]$ArgsJson) {

@@ -16,10 +16,10 @@ public static class Engine
 {
     public static string PowerShellExe => Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
 
-    public static async Task RunAsync(string action, IReadOnlyCollection<string> computers, object args, int throttle, Action<EngineLine> onLine, CancellationToken ct)
+    public static async Task RunAsync(string action, IReadOnlyCollection<string> computers, object args, int throttle, string psexec, Action<EngineLine> onLine, CancellationToken ct)
     {
         var request = Path.Combine(Path.GetTempPath(), $"parctoolkit-{Guid.NewGuid():N}.json");
-        await File.WriteAllTextAsync(request, JsonSerializer.Serialize(new { Action = action, Computers = computers, Args = args, Throttle = throttle, ForceRemote = false }), new UTF8Encoding(false), ct);
+        await File.WriteAllTextAsync(request, JsonSerializer.Serialize(new { Action = action, Computers = computers, Args = args, Throttle = throttle, ForceRemote = false, PsExec = psexec, ForcePsExec = false }), new UTF8Encoding(false), ct);
         try
         {
             var psi = new ProcessStartInfo(PowerShellExe)

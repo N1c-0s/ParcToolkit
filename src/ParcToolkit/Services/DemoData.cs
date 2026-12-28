@@ -33,6 +33,8 @@ static class DemoData
         Add("PC-ACCUEIL-01", "Prêt", "192.0.2.21", @"EXEMPLE\a.martin", "Windows 11 Professionnel", "Accueil").Inventory = Inv("Bureau 7010", false, "Windows 11 Professionnel", "25H2", 210, "02:00:5E:00:00:21", "192.0.2.21", @"EXEMPLE\a.martin", 3);
         var c = Add("PC-COMPTA-04", "Prêt", "192.0.2.34", @"EXEMPLE\c.leroy", "Windows 10 Professionnel", "Comptabilité < Postes");
         c.Inventory = Inv("Portable 5440", true, "Windows 10 Professionnel", "22H2", 8.4, "02:00:5E:00:00:34", "192.0.2.34", @"EXEMPLE\c.leroy", 47);
+        c.Inventory.RemoteDesktop = new() { Enabled = true, Nla = true, Port = 3389, Supported = true }; c.RdpOpen = false;
+        c.AnyDesk = new() { Id = "123456789", Version = "9.0.0", Running = true };
         c.Inventory.RebootPending = true; c.Note = "Double écran. À remplacer en 2027."; c.Checked = true;
         Add("PC-ATELIER-02", "WinRM fermé", "192.0.2.42", "", "Windows 11 Professionnel", "Atelier").Checked = true;
         Add("PC-DIRECTION-01", "Accès refusé", "192.0.2.11", "", "Windows 11 Professionnel", "Direction");
@@ -51,6 +53,10 @@ static class DemoData
         Dev("192.0.2.21", "02:00:5E:00:00:21", "PC-ACCUEIL-01", "", "Windows", "135 msrpc, 445 microsoft-ds, 5985 http");
         Dev("192.0.2.34", "02:00:5E:00:00:34", "PC-COMPTA-04", "", "Windows", "135 msrpc, 445 microsoft-ds, 5985 http");
         Dev("192.0.2.80", "02:00:5E:00:00:80", "TEL-204", "Yealink", "Téléphone IP", "80 http, U:5060 sip");
+        Dev("192.0.2.81", "02:00:5E:00:00:81", "TEL-ACCUEIL", "Yealink", "Téléphone IP", "80 http, 443 https, U:5060 sip");
+        Dev("192.0.2.91", "02:00:5E:00:00:91", "CAM-ENTREE", "Axis", "Caméra IP", "443 https, 554 rtsp");
+        Dev("192.0.2.95", "02:00:5E:00:00:95", "FAP-ETAGE1", "Fortinet", "Borne Wi-Fi", "22 ssh, 443 https");
+        Dev("192.0.2.96", "02:00:5E:00:00:96", "FAP-ATELIER", "Fortinet", "Borne Wi-Fi", "22 ssh, 443 https");
         Dev("192.0.2.90", "02:00:5E:00:00:90", "", "Hikvision", "Caméra IP", "80 http, 554 rtsp, 8000 http-alt");
         void Prn(string ip, string mac, string host, string model, long pages, string err, params (string, int)[] inks) => s.Network.Devices.Add(new()
         {

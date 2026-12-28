@@ -20,6 +20,8 @@ public sealed class DiskInfo { public string Letter { get; set; } = ""; public d
 public sealed class PhysicalDiskInfo { public string Name { get; set; } = ""; public string Media { get; set; } = ""; public string Health { get; set; } = ""; }
 public sealed class NetworkInfo { public string Name { get; set; } = ""; public string Mac { get; set; } = ""; public string Ip { get; set; } = ""; public string Gateway { get; set; } = ""; public bool Dhcp { get; set; } }
 public sealed class AntivirusInfo { public string Name { get; set; } = ""; public bool Active { get; set; } public bool UpToDate { get; set; } }
+public sealed class RemoteDesktopInfo { public bool Enabled { get; set; } public bool ByPolicy { get; set; } public bool Nla { get; set; } public int Port { get; set; } public bool Supported { get; set; } }
+public sealed class AnyDeskInfo { public string Id { get; set; } = ""; public string Alias { get; set; } = ""; public string Version { get; set; } = ""; public bool Portable { get; set; } public bool Running { get; set; } }
 public sealed class SoftwareInfo { public string Name { get; set; } = ""; public string Version { get; set; } = ""; public string Publisher { get; set; } = ""; }
 public sealed class ServiceItem { public string Name { get; set; } = ""; public string Title { get; set; } = ""; public string State { get; set; } = ""; public string Start { get; set; } = ""; public string Account { get; set; } = ""; }
 public sealed class ProcessItem { public int Id { get; set; } public string Name { get; set; } = ""; public double MemoryMB { get; set; } public double CpuSec { get; set; } }
@@ -50,6 +52,8 @@ public sealed class Inventory
     public string BitLocker { get; set; } = "";
     public string Office { get; set; } = "";
     public string OfficeVersion { get; set; } = "";
+    public RemoteDesktopInfo? RemoteDesktop { get; set; }
+    public AnyDeskInfo? AnyDesk { get; set; }
     public List<AntivirusInfo> Antivirus { get; set; } = new();
     public List<DiskInfo> Disks { get; set; } = new();
     public List<PhysicalDiskInfo> PhysicalDisks { get; set; } = new();
@@ -94,6 +98,10 @@ public sealed class Poste : INotifyPropertyChanged
     public string Tested { get; set; } = "";
     public string Note { get; set; } = "";
     public Inventory? Inventory { get; set; }
+    /// <summary>Port 3389 joignable depuis ce PC au dernier test ; null si non testé.</summary>
+    public bool? RdpOpen { get; set; }
+    /// <summary>Lu par l'inventaire, ou directement par C$.</summary>
+    public AnyDeskInfo? AnyDesk { get; set; }
 
     bool _checked;
     [JsonIgnore]
@@ -118,7 +126,7 @@ public sealed class Poste : INotifyPropertyChanged
 
     public bool Matches(string q) =>
         q.Length == 0 ||
-        new[] { Name, User, Ip, Os, Ou, Description, Note, Inventory?.Serial, Inventory?.Model }.Any(x => x?.Contains(q, StringComparison.OrdinalIgnoreCase) == true) ||
+        new[] { Name, User, Ip, Os, Ou, Description, Note, Inventory?.Serial, Inventory?.Model, AnyDesk?.Id, AnyDesk?.Alias }.Any(x => x?.Contains(q, StringComparison.OrdinalIgnoreCase) == true) ||
         Inventory?.Networks.Any(n => Network.MacAddress.Contains(n.Mac, q)) == true;
 }
 

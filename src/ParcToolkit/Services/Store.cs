@@ -21,6 +21,7 @@ public sealed class AppSettings
     public int Throttle { get; set; } = 12;
     public string SearchBase { get; set; } = "";
     public string NmapPath { get; set; } = "";
+    public string AnyDeskPath { get; set; } = "";
     /// <summary>Community SNMP des imprimantes, chiffrée ; vide = « public ».</summary>
     public string PrinterCommunity { get; set; } = "";
     public DateTime? MorningRead { get; set; }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 
+using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -74,7 +75,10 @@ public sealed class FichePage : UserControl
             Ui.Button("Tester", async () => await _main.TestAsync(one)), more } };
         if (p.State == "WinRM fermé") actions.Children.Add(Ui.Button("Activer WinRM", async () => await _main.WinRmAsync(one, true)));
         actions.Children.Add(Ui.Button("Bureau à distance", () => Launch("mstsc.exe", "/v:" + p.Name)));
-        actions.Children.Add(Ui.Button("Ouvrir C$", () => Launch("explorer.exe", $@"\\{p.Name}\c$")));
+        Button? files = null;
+        files = Ui.Button("Fichiers ▾", async () => await ShowFilesAsync(p, files!));
+        actions.Children.Add(files);
+        if (p.AnyDesk?.Id.Length > 0) actions.Children.Add(Ui.Button("AnyDesk", () => _main.OpenAnyDesk(p)));
         actions.Children.Add(Ui.Button("Gestion de l'ordinateur", () => Launch("mmc.exe", "compmgmt.msc", "/computer=" + p.Name)));
 
         var top = Ui.Stack(8, Ui.H1(p.Name), badges, actions);
@@ -108,7 +112,7 @@ public sealed class FichePage : UserControl
         catch (Exception ex) { _main.AddLog(LogLevel.Erreur, ex.Message); }
     }
 
-    static void AddCard(Panel wrap, string title, (string, string?)[] rows)
+    static Panel AddCard(Panel wrap, string title, (string, string?)[] rows)
     {
         var g = new Grid();
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(104) });
@@ -123,9 +127,11 @@ public sealed class FichePage : UserControl
             Grid.SetRow(a, g.RowDefinitions.Count - 1); Grid.SetRow(b, g.RowDefinitions.Count - 1); Grid.SetColumn(b, 1);
             g.Children.Add(a); g.Children.Add(b);
         }
-        var c = Ui.Card(Ui.Stack(4, Ui.H2(title), g), margin: new Thickness(0, 0, 12, 12));
+        var stack = Ui.Stack(4, Ui.H2(title), g);
+        var c = Ui.Card(stack, margin: new Thickness(0, 0, 12, 12));
         c.Width = 340;
         wrap.Children.Add(c);
+        return stack;
     }
 
     void BuildDevice(NetDevice d)
@@ -141,6 +147,7 @@ public sealed class FichePage : UserControl
         link.Click += async (_, _) => await _main.OpenWebAsync(d);
         var web = new TextBlock(link) { FontSize = 15 };
         var actions = new WrapPanel { Children = { Ui.Button("Page d'administration", async () => await _main.OpenWebAsync(d), "Primary") } };
+        if (d.Type == "Caméra IP") actions.Children.Add(Ui.Button("Vidéo RTSP", () => { if (!App.Demo) Ui.Open($"rtsp://{d.Ip}:554/"); }));
         if (d.IsPrinter) actions.Children.Add(Ui.Button("Relever encres et compteur", async () => await _main.ReadPrintersAsync(new[] { d })));
 
         var top = Ui.Stack(8, Ui.H1(d.Label), web, badges, actions);
@@ -179,16 +186,81 @@ public sealed class FichePage : UserControl
         Content = root;
     }
 
+    /// <summary>Dossiers du poste, par le partage administratif. Le menu ne montre que ce qui existe vraiment.</summary>
+    async Task ShowFilesAsync(Poste p, Button from)
+    {
+        if (App.Demo) { _main.AddLog(LogLevel.Info, "Démonstration : ouvrirait les dossiers du poste."); return; }
+        from.IsEnabled = false;
+        List<(string Title, string Path)?> l = new();
+        try
+        {
+            if (!await AdminShare.ReachableAsync(p.Name)) { _main.AddLog(LogLevel.Attention, "Éteint, ou partage de fichiers fermé (445 et 139).", p.Name); return; }
+            var drives = p.Inventory?.Disks.Select(d => d.Letter.TrimEnd(':')).Where(d => d.Length == 1 && char.IsAsciiLetter(d[0])).Select(d => d[0]).ToList() ?? new();
+            if (!drives.Contains('C')) drives.Insert(0, 'C');
+            await Task.Run(() =>
+            {
+                var c = AdminShare.Root(p.Name, 'C');
+                void Add(string title, string? path) { if (path != null) l.Add((title, path)); }
+                if (p.User.Length > 0 && AdminShare.Profile(c, p.User) is { } home)
+                {
+                    var who = p.User.Split('\\')[^1];
+                    Add($"Bureau de {who}", AdminShare.Known(home, "Desktop", "Bureau"));
+                    Add($"Documents de {who}", AdminShare.Known(home, "Documents"));
+                    Add($"Téléchargements de {who}", AdminShare.Known(home, "Downloads"));
+                    Add($"Tout le dossier de {who}", home);
+                    l.Add(null);
+                }
+                Add("Bureau commun à tous", Path.Combine(c, "Users", "Public", "Desktop"));
+                Add("Tous les utilisateurs", Path.Combine(c, "Users"));
+                l.Add(null);
+                foreach (var d in drives) Add($"Disque {d}:", AdminShare.Root(p.Name, d));
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _main.AddLog(LogLevel.Erreur, "Partage C$ : " + ex.Message, p.Name); return; }
+        finally { from.IsEnabled = true; }
+        var menu = new ContextMenu { PlacementTarget = from, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        foreach (var e in l)
+        {
+            if (e is not { } x) { menu.Items.Add(new Separator()); continue; }
+            var item = new MenuItem { Header = new TextBlock { Text = x.Title }, ToolTip = x.Path };
+            item.Click += (_, _) => Launch("explorer.exe", x.Path);
+            menu.Items.Add(item);
+        }
+        menu.Items.Add(new Separator());
+        var send = new MenuItem { Header = "Envoyer des fichiers…" };
+        send.Click += async (_, _) => await _main.SendFilesAsync(new[] { p });
+        menu.Items.Add(send);
+        menu.IsOpen = true;
+    }
+
     UIElement Summary(Poste p)
     {
         var wrap = new WrapPanel { Margin = new Thickness(12) };
-        void Card(string title, params (string, string?)[] rows) => AddCard(wrap, title, rows);
+        Panel Card(string title, params (string, string?)[] rows) => AddCard(wrap, title, rows);
         var i = p.Inventory;
         Card("Utilisateur et annuaire", ("Session", p.User.Length > 0 ? p.User : "Aucune session connue"), ("Adresse IP", p.Ip), ("OU", p.Ou), ("Description", p.Description), ("Connexion AD", p.LastLogon), ("Domaine", i?.Domain));
         var net = _main.Store.Network;
         if (net.Ports.Count > 0 && net.Locate(_main.Store.MacsOf(p)) is { } loc)
             Card(loc.Certain ? "Branché sur" : "Vu derrière (port exact inconnu)", ("Switch", loc.Port.Switch), ("Port", loc.Port.Name), ("Description", loc.Port.Alias), ("VLAN", loc.Port.Vlan), ("Vitesse", loc.Port.Speed), ("PoE", loc.Port.Poe), ("Aussi dessus", string.Join(", ", loc.Port.Macs.Where(m => m != loc.Mac).Take(4).Select(m => m.Host.Length > 0 ? m.Host : m.Mac))), ("Relevé le", loc.Port.Read.ToString("dd/MM/yyyy HH:mm")));
         else if (net.Ports.Count > 0) Card("Branché sur", ("Switch", _main.Store.MacsOf(p).Count == 0 ? "Inconnu : il faut l'inventaire pour avoir l'adresse MAC." : "MAC non vue au dernier relevé (poste éteint, ou switch non ajouté)."));
+        var one = new[] { p };
+        var rd = i?.RemoteDesktop;
+        var rdp = Card("Bureau à distance", ("Dans Windows", rd == null ? "Inconnu : actualisez la fiche" : !rd.Supported ? "Non disponible (Windows Famille)" : (rd.Enabled ? "Activé" : "Désactivé") + (rd.ByPolicy ? ", imposé par une GPO" : "")),
+            ("Depuis ce PC", p.RdpOpen switch { true => "Joignable", false => rd?.Enabled == true ? "Bloqué : pare-feu du poste ou ESET" : "Non joignable", _ => "Non testé" }),
+            ("Protection", rd is { Enabled: true } ? rd.Nla ? "Authentification avant connexion" : "Faible : sans authentification préalable (NLA)" : ""), ("Port", rd is { Enabled: true } && rd.Port != 3389 ? rd.Port.ToString() : ""));
+        if (rd is { Supported: true, ByPolicy: false } && i?.Server != true)
+        {
+            var b = Ui.Button(rd.Enabled ? "Désactiver" : "Activer", async () => await _main.SetRemoteDesktopAsync(one, !rd.Enabled));
+            b.HorizontalAlignment = HorizontalAlignment.Left; b.Margin = new Thickness(0, 10, 0, 0);
+            rdp.Children.Add(b);
+        }
+        var ad = Card("AnyDesk", p.AnyDesk is { } y
+            ? new (string, string?)[] { ("Identifiant", y.Id.Length > 0 ? y.Id : "Pas encore attribué"), ("Alias", y.Alias), ("Version", y.Version), ("Installation", y.Portable ? "Version portable, lancée par l'utilisateur" : "Installé"), ("Service", y.Portable || y.Version.Length == 0 ? "" : y.Running ? "Démarré" : "Arrêté") }
+            : new (string, string?)[] { ("État", i == null ? "Pas encore lu" : "Non trouvé") });
+        var adb = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
+        if (p.AnyDesk?.Id.Length > 0) adb.Children.Add(Ui.Button("Se connecter", () => _main.OpenAnyDesk(p), "Primary"));
+        adb.Children.Add(Ui.Button("Lire l'identifiant", async () => await _main.ReadAnyDeskAsync(one)));
+        ad.Children.Add(adb);
         if (i == null) wrap.Children.Add(Ui.Card(Ui.Stack(8, Ui.H2("Pas encore d'inventaire"), Ui.Body(p.State == "Prêt" || p.State == "Non testé" ? "Cliquez sur « Actualiser » pour le lire." : "Il faut d'abord que le poste réponde par WinRM.")), margin: new Thickness(0, 0, 12, 12)));
         else
         {

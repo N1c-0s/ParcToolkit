@@ -3,9 +3,9 @@ $ErrorActionPreference = 'Stop'
 $runner = Join-Path $PSScriptRoot '..\src\ParcToolkit\Scripts\Runner.ps1'
 $me = $env:COMPUTERNAME
 $script:failed = 0
-function Run([string]$Action, $A = @{}, [bool]$Remote = $false, [string[]]$On = @($me)) {
+function Run([string]$Action, $A = @{}, [bool]$Remote = $false, [string[]]$On = @($me), [string]$PsExec = '') {
     $f = [System.IO.Path]::GetTempFileName()
-    [System.IO.File]::WriteAllText($f, (ConvertTo-Json @{ Action = $Action; Computers = $On; Args = $A; Throttle = 4; ForceRemote = $Remote } -Depth 5))
+    [System.IO.File]::WriteAllText($f, (ConvertTo-Json @{ Action = $Action; Computers = $On; Args = $A; Throttle = 4; ForceRemote = $Remote; PsExec = $PsExec; ForcePsExec = [bool]$PsExec } -Depth 5))
     @(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $runner -RequestFile $f)
 }
 function Check([string]$Name, $Lines, [scriptblock]$Test) {
@@ -23,10 +23,22 @@ Check 'activation WinRM' $o { $LASTEXITCODE -eq 0 -and ($o -match 'Running') }
 $fw = @(Get-NetFirewallRule -Name 'WINRM-HTTP-In-TCP*' | Get-NetFirewallAddressFilter)
 Check 'pare-feu limité aux adresses d''administration' $fw { $fw.Count -gt 0 -and -not ($fw | Where-Object { Compare-Object @($_.RemoteAddress) $allow }) }
 
+# AnyDesk factice : seuls l'identifiant et l'alias doivent sortir
+New-Item -ItemType Directory -Force "$env:ProgramData\AnyDesk" | Out-Null
+Set-Content "$env:ProgramData\AnyDesk\system.conf" "ad.anynet.pwd_hash=SECRET-A-NE-PAS-LIRE`nad.anynet.id=123456789`nad.anynet.alias=poste-essai@ad"
 foreach ($remote in $false, $true) {
     $w = if ($remote) { 'WinRM' } else { 'local' }
     $l = Run 'Get-Inventory' @{} $remote
     Check "$w inventaire" $l { $j = Json $l; $j.Os -match 'Windows' -and $j.Disks.Count -ge 1 -and $j.Networks[0].Mac -match ':' -and $j.Software.Count -gt 3 -and $l[-1] -match 'DONE\|OK' }
+    Check "$w Bureau à distance et AnyDesk" $l { $j = Json $l; $j.RemoteDesktop.Port -eq 3389 -and $j.AnyDesk.Id -eq '123456789' -and $j.AnyDesk.Alias -eq 'poste-essai@ad' -and -not ($l -match 'SECRET') }
+    $l = Run 'Set-RemoteDesktop' @{ Enable = $true; Addresses = @('192.0.2.50') } $remote
+    Check "$w serveur : Bureau à distance non modifié" $l { $l[-1] -match 'DONE\|ERREUR' }
+    $l = Run 'Set-RemoteDesktop' @{ Enable = $true; Addresses = @(); AllowServer = $true } $remote
+    Check "$w Bureau à distance refusé sans adresse" $l { $l[-1] -match 'DONE\|ERREUR' }
+    $l = Run 'Set-RemoteDesktop' @{ Enable = $true; Addresses = @('192.0.2.50'); AllowServer = $true } $remote
+    Check "$w Bureau à distance activé" $l { (Json $l).RemoteDesktop.Enabled -and (Json $l).RemoteDesktop.Nla -and (Get-NetFirewallRule -Name ParcToolkit-RDP | Get-NetFirewallAddressFilter).RemoteAddress -eq '192.0.2.50' }
+    $l = Run 'Set-RemoteDesktop' @{ Enable = $false; AllowServer = $true } $remote
+    Check "$w Bureau à distance désactivé" $l { -not (Json $l).RemoteDesktop.Enabled -and -not (Get-NetFirewallRule -Name ParcToolkit-RDP -ErrorAction SilentlyContinue) }
     $l = Run 'Get-Health' @{} $remote; Check "$w relevé du matin" $l { $j = Json $l; $j.Disks.Count -ge 1 -and $j.LastBoot -and $l[-1] -match 'DONE\|OK' -and (($l -join '').Length -lt 4000) }
     $l = Run 'Get-ServiceList' @{} $remote; Check "$w services" $l { (Json $l).Items.Count -gt 50 }
     $l = Run 'Get-ProcessList' @{} $remote; Check "$w processus" $l { (Json $l).Items.Count -gt 10 }
@@ -66,6 +78,11 @@ try {
     if ((Get-AuthenticodeSignature $px).SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw 'signature' }
     # Le texte de sortie de PsExec se perd parfois : comme l'application, l'essai se fie au code de retour.
     $r = Invoke-PsExec $me $px "if ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -eq 'S-1-5-18') { exit 7 } else { exit 8 }"
+    $l = Run 'Get-Inventory' @{} $true @($me) $px
+    Check 'secours PsExec : inventaire' $l { $j = Json $l; $j.Os -match 'Windows' -and $j.Software.Count -gt 3 -and $j.AnyDesk.Id -eq '123456789' -and ($l -match '\|VIA\|psexec') -and $l[-1] -match 'DONE\|OK' }
+    $l = Run 'Clear-TempFiles' @{ Days = 7; Simulate = $true } $true @($me) $px
+    Check 'secours PsExec : accents conservés' $l { ($l -match 'récupérables') -and $l[-1] -match 'DONE\|OK' }
+    Check 'secours PsExec : rien ne reste sur le poste' @(Get-ChildItem $env:SystemRoot -Filter 'ParcToolkit-*') { -not (Get-ChildItem $env:SystemRoot -Filter 'ParcToolkit-*') }
     Check 'PsExec en SYSTEM' @($r.Err, $r.Code) { $r.Code -eq 7 }
 } catch { Write-Host "IGNORÉ PsExec : $($_.Exception.Message)" }
 
