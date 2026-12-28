@@ -38,24 +38,24 @@ public sealed class ParcPage : UserControl
         System.Windows.Automation.AutomationProperties.SetName(grid, "Postes");
         grid.Columns.Add(new DataGridTemplateColumn
         {
-            Header = "", Width = 38,
+            Header = "", Width = 38, MinWidth = 38, CanUserResize = false,
             CellTemplate = (DataTemplate)XamlReader.Parse("<DataTemplate xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\"><CheckBox IsChecked=\"{Binding Checked, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}\" AutomationProperties.Name=\"{Binding Name}\" VerticalAlignment=\"Center\" Margin=\"0\"/></DataTemplate>"),
         });
         // Texte trop long : points de suspension et valeur complète au survol.
-        void Col(string h, string path, double w, double min = 90)
+        void Col(string h, string path, double w, double min = 80)
         {
             var style = new Style(typeof(TextBlock));
             style.Setters.Add(new Setter(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis));
             style.Setters.Add(new Setter(ToolTipProperty, new Binding(path) { Mode = BindingMode.OneWay }));
             grid.Columns.Add(new DataGridTextColumn { Header = h, Binding = new Binding(path) { Mode = BindingMode.OneWay }, Width = new DataGridLength(w, DataGridLengthUnitType.Star), MinWidth = min, ElementStyle = style });
         }
-        Col("Poste", nameof(Poste.Name), 1.2, 140);
-        Col("État", nameof(Poste.State), 0.9, 110);
+        Col("Poste", nameof(Poste.Name), 1.2, 130);
+        Col("État", nameof(Poste.State), 0.9, 100);
         Col("Utilisateur", nameof(Poste.User), 1.2);
-        Col("Adresse IP", nameof(Poste.Ip), 0.9, 110);
+        Col("Adresse IP", nameof(Poste.Ip), 0.9, 100);
         Col("Système", nameof(Poste.OsText), 1.5);
         Col("Modèle", nameof(Poste.Model), 1);
-        Col("À surveiller", nameof(Poste.AlertText), 2, 170);
+        Col("À surveiller", nameof(Poste.AlertText), 2, 120);
         grid.MouseDoubleClick += (_, e) => { if (e.OriginalSource is FrameworkElement { DataContext: Poste p }) main.OpenFiche(p); };
         grid.PreviewKeyDown += (_, e) =>
         {
