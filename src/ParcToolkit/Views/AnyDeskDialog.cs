@@ -80,13 +80,14 @@ public sealed class AnyDeskDialog : Window
         buttons.Children.Add(Ui.Button(postes.Count == 1 ? $"{verb} sur {postes[0].Name}" : $"{verb} sur les {postes.Count} postes", () => Go(false), postes.Count == 1 ? "Primary" : "Danger"));
         buttons.Children.Add(new Button { Content = "Annuler", IsCancel = true });
 
-        var root = Ui.Stack(8, Ui.H1(Title),
-            Ui.Small((postes.Count == 1 ? "Poste : " : "Postes : ") + string.Join(", ", postes.Take(10).Select(p => p.Name)) + (postes.Count > 10 ? $" et {postes.Count - 10} autres" : "") + (installed ? "." : ". Si AnyDesk est déjà installé, seul le mot de passe est réglé.")));
-        if (!installed) foreach (var e in new UIElement[] { pick, file, sign }) root.Children.Add(e);
-        foreach (var e in new UIElement[] { Ui.H2("Mot de passe d'accès"),
+        var items = new List<UIElement> { Ui.H1(Title),
+            Ui.Small((postes.Count == 1 ? "Poste : " : "Postes : ") + string.Join(", ", postes.Take(10).Select(p => p.Name)) + (postes.Count > 10 ? $" et {postes.Count - 10} autres" : "") + (installed ? "." : ". Si AnyDesk est déjà installé, seul le mot de passe est réglé.")) };
+        if (!installed) items.AddRange(new UIElement[] { pick, file, sign });
+        items.AddRange(new UIElement[] { Ui.H2("Mot de passe d'accès"),
             Ui.Small(saved ? "Un mot de passe est retenu : laissez vide pour l'utiliser, ou saisissez-en un nouveau." : "Avec lui, vous prenez le contrôle sans que l'utilisateur accepte."), one,
             Ui.Small("Confirmer"), two, keep,
-            Ui.Small("Retenu chiffré, lisible par votre compte Windows seulement. Quiconque connaît ce mot de passe et l'identifiant peut ouvrir le poste depuis Internet : 12 caractères ou plus, et différent de vos autres mots de passe."), buttons }) root.Children.Add(e);
+            Ui.Small("Retenu chiffré, lisible par votre compte Windows seulement. Quiconque connaît ce mot de passe et l'identifiant peut ouvrir le poste depuis Internet : 12 caractères ou plus, et différent de vos autres mots de passe."), buttons });
+        var root = Ui.Stack(9, items.ToArray());
         root.Margin = new Thickness(22);
         Content = root;
     }

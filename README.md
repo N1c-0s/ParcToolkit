@@ -31,6 +31,7 @@ L'exécutable n'est pas signé : SmartScreen peut demander « Informations compl
 | Maintenance | Erreurs 24 h, fichiers temporaires, spouleur, DISM + SFC, DNS, GPO, message, redémarrage |
 | Fiche, onglet Office | Moteur d'OfficeToolkit : diagnostic, réinitialisation d'Outlook, identifiants Microsoft 365, licences, caches Teams et Office, réglages Voltn et WebDAV, réparation, mise à jour, désinstallation complète avec simulation, restauration. Pour l'utilisateur connecté ou un autre. La plupart existent aussi dans Maintenance, sur plusieurs postes |
 | Logiciels | Quel poste a quel logiciel et quelle version, ou qui ne l'a pas ; installer un MSI ou un EXE ; désinstaller |
+| Installer AnyDesk | Depuis la fiche ou Parc : installe votre MSI ou EXE sans fenêtre et règle le mot de passe d'accès. S'il est déjà installé, seul le mot de passe change |
 | Scripts | Vos scripts PowerShell, lancés sur les postes cochés |
 | Windows Update | Chercher et installer, depuis la fiche ou sur plusieurs postes. Ni nouvelle version de Windows, ni redémarrage automatique |
 | Rapport | Page HTML à imprimer, avec ou sans les noms d'utilisateurs |
@@ -57,6 +58,7 @@ L'exécutable n'est pas signé : SmartScreen peut demander « Informations compl
 - WinRM activé par l'application n'accepte que les adresses d'administration (pare-feu du poste).
 - Toute action qui modifie un poste montre son effet et la liste des postes, et propose un essai sur un seul poste.
 - Installateurs : signature affichée, empreinte SHA-256 vérifiée sur chaque poste avant le lancement.
+- Mot de passe AnyDesk : chiffré (DPAPI) sur ce PC et seulement si vous choisissez de le retenir ; jamais dans le journal, ni en ligne de commande, ni en clair sur le réseau.
 - Corrections Office : sauvegardées dans `%ProgramFiles%\ParcToolkit\Office`, réservé aux administrateurs. Réparation en ligne et désinstallation complète : un poste à la fois.
 - Redémarrage sur plus de 5 postes : il faut retaper leur nombre.
 
