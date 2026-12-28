@@ -108,7 +108,7 @@ public sealed class FichePage : UserControl
         void Card(string title, params (string, string?)[] rows)
         {
             var g = new Grid();
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(118) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(104) });
             g.ColumnDefinitions.Add(new ColumnDefinition());
             foreach (var (k, v) in rows.Where(r => !string.IsNullOrWhiteSpace(r.Item2)))
             {
@@ -121,7 +121,7 @@ public sealed class FichePage : UserControl
                 g.Children.Add(a); g.Children.Add(b);
             }
             var c = Ui.Card(Ui.Stack(4, Ui.H2(title), g), margin: new Thickness(0, 0, 12, 12));
-            c.Width = 370;
+            c.Width = 340;
             wrap.Children.Add(c);
         }
         var i = p.Inventory;
@@ -139,7 +139,7 @@ public sealed class FichePage : UserControl
         System.Windows.Automation.AutomationProperties.SetName(note, "Note");
         note.LostFocus += (_, _) => { if (p.Note == note.Text) return; p.Note = note.Text; _main.Store.SaveParc(); };
         var nc = Ui.Card(Ui.Stack(4, Ui.H2("Note"), note), margin: new Thickness(0, 0, 12, 12));
-        nc.Width = 370;
+        nc.Width = 340;
         wrap.Children.Add(nc);
         return Ui.Scroll(wrap);
     }

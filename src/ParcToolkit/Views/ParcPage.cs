@@ -41,14 +41,21 @@ public sealed class ParcPage : UserControl
             Header = "", Width = 38,
             CellTemplate = (DataTemplate)XamlReader.Parse("<DataTemplate xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\"><CheckBox IsChecked=\"{Binding Checked, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}\" AutomationProperties.Name=\"{Binding Name}\" VerticalAlignment=\"Center\" Margin=\"0\"/></DataTemplate>"),
         });
-        void Col(string h, string path, double w) => grid.Columns.Add(new DataGridTextColumn { Header = h, Binding = new Binding(path) { Mode = BindingMode.OneWay }, Width = new DataGridLength(w, DataGridLengthUnitType.Star) });
-        Col("Poste", nameof(Poste.Name), 1.2);
-        Col("État", nameof(Poste.State), 0.9);
+        // Texte trop long : points de suspension et valeur complète au survol.
+        void Col(string h, string path, double w, double min = 90)
+        {
+            var style = new Style(typeof(TextBlock));
+            style.Setters.Add(new Setter(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis));
+            style.Setters.Add(new Setter(ToolTipProperty, new Binding(path) { Mode = BindingMode.OneWay }));
+            grid.Columns.Add(new DataGridTextColumn { Header = h, Binding = new Binding(path) { Mode = BindingMode.OneWay }, Width = new DataGridLength(w, DataGridLengthUnitType.Star), MinWidth = min, ElementStyle = style });
+        }
+        Col("Poste", nameof(Poste.Name), 1.2, 140);
+        Col("État", nameof(Poste.State), 0.9, 110);
         Col("Utilisateur", nameof(Poste.User), 1.2);
-        Col("Adresse IP", nameof(Poste.Ip), 0.9);
+        Col("Adresse IP", nameof(Poste.Ip), 0.9, 110);
         Col("Système", nameof(Poste.OsText), 1.5);
         Col("Modèle", nameof(Poste.Model), 1);
-        Col("À surveiller", nameof(Poste.AlertText), 2);
+        Col("À surveiller", nameof(Poste.AlertText), 2, 170);
         grid.MouseDoubleClick += (_, e) => { if (e.OriginalSource is FrameworkElement { DataContext: Poste p }) main.OpenFiche(p); };
         grid.PreviewKeyDown += (_, e) =>
         {
@@ -62,7 +69,7 @@ public sealed class ParcPage : UserControl
                 Ui.Button("Charger depuis l'Active Directory", async () => await main.RunAsync("Lecture de l'annuaire", "Get-AdComputers", new[] { "-" }, new { store.Settings.SearchBase }, false)),
                 Ui.Button("Ajouter un poste", Add), Ui.Button("Importer un CSV", Import), Ui.Button("Exporter", Export), Ui.Button("Retirer les cochés", RemoveChecked) } },
             new WrapPanel { Children = {
-                _filter, _state,
+                new TextBlock { Text = "Filtrer", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) }, _filter, _state,
                 Ui.Button("Tout cocher", () => { foreach (var p in _view.Cast<Poste>().ToList()) p.Checked = true; }),
                 Ui.Button("Tout décocher", () => { foreach (var p in store.Postes) p.Checked = false; }) } },
             new WrapPanel { Children = {
