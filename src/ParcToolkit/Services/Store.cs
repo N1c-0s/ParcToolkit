@@ -7,6 +7,8 @@ using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using System.Security.Cryptography;
+using ParcToolkit.Network;
 
 namespace ParcToolkit.Services;
 
@@ -18,20 +20,57 @@ public sealed class AppSettings
     public string? AdminAddresses { get; set; }
     public int Throttle { get; set; } = 12;
     public string SearchBase { get; set; } = "";
+    public string NmapPath { get; set; } = "";
+    public bool PingForSwitches { get; set; } = true;
 }
 
-/// <summary>Fiches, réglages et journal, dans %APPDATA%\ParcToolkit. Aucun mot de passe n'est enregistré.</summary>
+/// <summary>Switch enregistré ; les secrets sont chiffrés pour le compte Windows qui les a saisis (DPAPI).</summary>
+public sealed class SavedSwitch
+{
+    public string Name { get; set; } = "";
+    public string Host { get; set; } = "";
+    public int Version { get; set; } = 3;
+    public string User { get; set; } = "";
+    public string AuthProto { get; set; } = "SHA";
+    public string PrivProto { get; set; } = "AES";
+    public bool ArpOnly { get; set; }
+    public string Community { get; set; } = "";
+    public string AuthPass { get; set; } = "";
+    public string PrivPass { get; set; } = "";
+    public string Status { get; set; } = "Jamais lu";
+    public string Model { get; set; } = "";
+    [System.Text.Json.Serialization.JsonIgnore] public string Label => Name.Length > 0 ? Name : Host;
+    [System.Text.Json.Serialization.JsonIgnore] public string KindText => ArpOnly ? "Routeur (ARP)" : "Switch";
+    [System.Text.Json.Serialization.JsonIgnore] public string VersionText => Version == 3 ? "v3" : "v2c";
+
+    static readonly byte[] Entropy = Encoding.ASCII.GetBytes("ParcToolkit");
+    public static string Protect(string s) => s.Length == 0 ? "" : Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(s), Entropy, DataProtectionScope.CurrentUser));
+    static string Unprotect(string s) => s.Length == 0 ? "" : Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(s), Entropy, DataProtectionScope.CurrentUser));
+
+    /// <summary>Lève CryptographicException si les secrets ont été saisis par un autre compte Windows.</summary>
+    internal SwitchConf ToConf() => new()
+    {
+        Name = Name, Host = Host, Version = Version, User = User, AuthProto = AuthProto, PrivProto = PrivProto, ArpOnly = ArpOnly,
+        Community = Unprotect(Community), AuthPass = Unprotect(AuthPass), PrivPass = Unprotect(PrivPass),
+    };
+}
+
+/// <summary>Fiches, réglages, réseau et journal, dans %APPDATA%\ParcToolkit.</summary>
 public sealed class Store
 {
     static readonly JsonSerializerOptions Json = new() { WriteIndented = false };
     public static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ParcToolkit");
     static string ParcFile => Path.Combine(Dir, "parc.json");
     static string SettingsFile => Path.Combine(Dir, "reglages.json");
+    static string NetworkFile => Path.Combine(Dir, "reseau.json");
+    static string SwitchFile => Path.Combine(Dir, "switchs.json");
     static string JournalFile => Path.Combine(Dir, "journal.jsonl");
 
     readonly bool _readOnly;
     public ObservableCollection<Poste> Postes { get; } = new();
     public ObservableCollection<JournalEntry> Journal { get; } = new();
+    public ObservableCollection<SavedSwitch> Switches { get; } = new();
+    public NetworkData Network { get; private set; } = new();
     public AppSettings Settings { get; private set; } = new();
     /// <summary>Fichiers illisibles mis de côté au démarrage.</summary>
     public List<string> Problems { get; } = new();
@@ -44,10 +83,13 @@ public sealed class Store
         {
             Settings = Read<AppSettings>(SettingsFile) ?? new();
             foreach (var p in (Read<List<Poste>>(ParcFile) ?? new()).OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase)) Postes.Add(p);
+            Network = Read<NetworkData>(NetworkFile) ?? new();
+            foreach (var w in Read<List<SavedSwitch>>(SwitchFile) ?? new()) Switches.Add(w);
             if (File.Exists(JournalFile))
                 foreach (var line in File.ReadLines(JournalFile).Reverse().Take(5000))
                     try { if (JsonSerializer.Deserialize<JournalEntry>(line) is { } j) Journal.Add(j); } catch (JsonException) { }
         }
+        Network.Refresh();
         Settings.AdminAddresses ??= string.Join(", ", LocalAddresses());
     }
 
@@ -74,6 +116,25 @@ public sealed class Store
     }
 
     public void SaveParc() => Write(ParcFile, Postes.ToList());
+    public void SaveNetwork() => Write(NetworkFile, Network);
+    public void SaveSwitches() => Write(SwitchFile, Switches.ToList());
+
+    /// <summary>MAC d'un poste : son inventaire, sinon l'appareil du même nom vu par le scanner.</summary>
+    public List<string> MacsOf(Poste p)
+    {
+        if (p.Inventory is { Networks.Count: > 0 } i) return i.Networks.Select(n => n.Mac).Where(m => m.Length > 0).ToList();
+        return Network.Devices.Where(d => d.Mac.Length > 0 && d.Host.Split('.')[0].Equals(p.Name.Split('.')[0], StringComparison.OrdinalIgnoreCase)).Select(d => d.Mac).ToList();
+    }
+
+    /// <summary>MAC → (IP, nom), pour nommer les appareils vus par les switchs.</summary>
+    public Dictionary<string, (string Ip, string Host)> KnownMacs()
+    {
+        var k = new Dictionary<string, (string, string)>();
+        foreach (var d in Network.Devices.Where(d => d.Mac.Length > 0)) k[d.Mac] = (d.Ip, d.Host);
+        foreach (var p in Postes) foreach (var n in p.Inventory?.Networks ?? new()) if (n.Mac.Length > 0) k[n.Mac] = (n.Ip.Split(',')[0], p.Name);
+        return k;
+    }
+
     public void SaveSettings() => Write(SettingsFile, Settings);
 
     public void AddJournal(JournalEntry e)

@@ -111,15 +111,7 @@ public sealed class Poste : INotifyPropertyChanged
     public bool Matches(string q) =>
         q.Length == 0 ||
         new[] { Name, User, Ip, Os, Ou, Description, Note, Inventory?.Serial, Inventory?.Model }.Any(x => x?.Contains(q, StringComparison.OrdinalIgnoreCase) == true) ||
-        MatchesMac(q);
-
-    bool MatchesMac(string q)
-    {
-        static string Hex(string s) => new(s.Where(char.IsAsciiHexDigit).Select(char.ToUpperInvariant).ToArray());
-        if (q.Any(c => !char.IsAsciiHexDigit(c) && c is not (':' or '-' or '.' or ' '))) return false;
-        var h = Hex(q);
-        return h.Length >= 4 && Inventory?.Networks.Any(n => Hex(n.Mac).Contains(h)) == true;
-    }
+        Inventory?.Networks.Any(n => Network.MacAddress.Contains(n.Mac, q)) == true;
 }
 
 public sealed class JournalEntry

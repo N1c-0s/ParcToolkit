@@ -29,6 +29,7 @@ public partial class MainWindow : Window
     /// <summary>Réponse JSON d'un poste (services, processus…), pour la fiche ouverte.</summary>
     public event Action<string, string, JsonElement>? Data;
     public event Action<Poste>? PosteChanged;
+    public event Action? NetworkChanged;
 
     public MainWindow()
     {
@@ -40,6 +41,8 @@ public partial class MainWindow : Window
 
         _pages["Parc"] = new ParcPage(this);
         _pages["Fiche"] = new FichePage(this);
+        _pages["Scanner"] = new ScannerPage(this);
+        _pages["Switchs"] = new SwitchPage(this);
         _pages["Maintenance"] = new MaintenancePage(this);
         _pages["Journal"] = new JournalPage(this);
         _pages["Réglages"] = new SettingsPage(this);
@@ -53,6 +56,7 @@ public partial class MainWindow : Window
             if (_cts != null && MessageBox.Show(this, "Une action est en cours. Quitter quand même ?", "Parc Toolkit", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) { e.Cancel = true; return; }
             _cts?.Cancel();
             Store.SaveParc();
+            Store.SaveNetwork();
         };
         if (App.CaptureDir != null) Loaded += async (_, _) => await CaptureAsync(App.CaptureDir);
     }
@@ -76,9 +80,15 @@ public partial class MainWindow : Window
         if (q.Length == 0) return;
         var hits = Store.Find(q) is { } exact ? new List<Poste> { exact } : Store.Postes.Where(p => p.Matches(q)).ToList();
         if (hits.Count == 1) { OpenFiche(hits[0]); return; }
+        if (hits.Count == 0)
+        {
+            // Pas un poste : téléphone, caméra, imprimante… vu par le scanner, sinon par un switch.
+            if (Store.Network.Devices.Any(d => d.Matches(q))) { ((ScannerPage)_pages["Scanner"]).SetFilter(q); ShowPage("Scanner"); return; }
+            if (Store.Network.Ports.Any(p => p.Matches(q))) { ((SwitchPage)_pages["Switchs"]).SetFilter(q); ShowPage("Switchs"); return; }
+        }
         ((ParcPage)_pages["Parc"]).SetFilter(q);
         ShowPage("Parc");
-        AddLog(hits.Count == 0 ? LogLevel.Attention : LogLevel.Info, hits.Count == 0 ? $"« {q} » : aucune fiche. L'utilisateur, l'IP et la MAC se trouvent après un test ou un inventaire." : $"« {q} » : {hits.Count} fiches.");
+        AddLog(hits.Count == 0 ? LogLevel.Attention : LogLevel.Info, hits.Count == 0 ? $"« {q} » : introuvable. Lancez un inventaire, un scan réseau ou un relevé des switchs pour compléter ce que l'application connaît." : $"« {q} » : {hits.Count} fiches.");
     }
 
     // ---------------------------------------------------------------- Journal en direct
@@ -155,6 +165,32 @@ public partial class MainWindow : Window
             try { Store.SaveParc(); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { AddLog(LogLevel.Erreur, "Fiches non enregistrées : " + ex.Message); }
         }
     }
+
+    /// <summary>Travail réseau fait depuis ce PC (nmap, SNMP) : une seule action à la fois, bouton Arrêter actif.</summary>
+    public async Task RunLocalAsync(string title, Func<IProgress<string>, CancellationToken, Task<(string Status, string Details)>> work)
+    {
+        if (App.Demo) { AddLog(LogLevel.Info, $"Démonstration : « {title} » n'est pas lancé."); return; }
+        if (_cts != null) { MessageBox.Show(this, "Une action est déjà en cours.", "Parc Toolkit"); return; }
+        _cts = new CancellationTokenSource();
+        CancelButton.IsEnabled = true;
+        BusyText.Text = title + "…";
+        AddLog(LogLevel.Info, "▶ " + title);
+        string status, details;
+        try
+        {
+            (status, details) = await work(new Progress<string>(p => { if (_cts != null) BusyText.Text = $"{title} : {p}"; }), _cts.Token);
+            if (_cts.IsCancellationRequested) status = "ARRÊTÉE";
+            Store.Network.Refresh();
+            Store.SaveNetwork();
+        }
+        catch (Exception ex) { (status, details) = ("ERREUR", ex.Message); }
+        finally { _cts.Dispose(); _cts = null; CancelButton.IsEnabled = false; BusyText.Text = ""; }
+        AddLog(status switch { "OK" => LogLevel.Ok, "ERREUR" => LogLevel.Erreur, _ => LogLevel.Attention }, details);
+        Store.AddJournal(new JournalEntry { Time = DateTime.Now, Technician = Store.Settings.Technician, Computer = "Réseau", Action = title, Status = status, Details = details });
+        NetworkChanged?.Invoke();
+    }
+
+    public void NotifyNetwork() { Store.Network.Refresh(); Store.SaveNetwork(); NetworkChanged?.Invoke(); }
 
     void OnJson(string computer, string text)
     {
@@ -267,9 +303,12 @@ public partial class MainWindow : Window
         await Shot("1-parc");
         OpenFiche(Store.Find("PC-COMPTA-04")!);
         await Shot("2-fiche");
-        ShowPage("Maintenance"); await Shot("3-maintenance");
-        ShowPage("Journal"); await Shot("4-journal");
-        ShowPage("Réglages"); await Shot("5-reglages");
+        ShowPage("Scanner"); await Shot("3-scanner");
+        ShowPage("Switchs"); await Shot("4-switchs");
+        ((SwitchPage)_pages["Switchs"]).ShowSetup(); await Shot("5-snmp");
+        ShowPage("Maintenance"); await Shot("6-maintenance");
+        ShowPage("Journal"); await Shot("7-journal");
+        ShowPage("Réglages"); await Shot("8-reglages");
         Application.Current.Shutdown();
     }
 }

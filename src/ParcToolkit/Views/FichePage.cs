@@ -25,6 +25,7 @@ public sealed class FichePage : UserControl
     {
         _main = main;
         main.PosteChanged += p => { if (p == _p) Build(); };
+        main.NetworkChanged += Build;
         main.Data += (pc, kind, j) =>
         {
             if (_p == null || !pc.Equals(_p.Name, StringComparison.OrdinalIgnoreCase)) return;
@@ -126,6 +127,10 @@ public sealed class FichePage : UserControl
         }
         var i = p.Inventory;
         Card("Utilisateur et annuaire", ("Session", p.User.Length > 0 ? p.User : "Aucune session connue"), ("Adresse IP", p.Ip), ("OU", p.Ou), ("Description", p.Description), ("Connexion AD", p.LastLogon), ("Domaine", i?.Domain));
+        var net = _main.Store.Network;
+        if (net.Ports.Count > 0 && net.Locate(_main.Store.MacsOf(p)) is { } loc)
+            Card(loc.Certain ? "Branché sur" : "Vu derrière (port exact inconnu)", ("Switch", loc.Port.Switch), ("Port", loc.Port.Name), ("Description", loc.Port.Alias), ("VLAN", loc.Port.Vlan), ("Vitesse", loc.Port.Speed), ("PoE", loc.Port.Poe), ("Aussi dessus", string.Join(", ", loc.Port.Macs.Where(m => m != loc.Mac).Take(4).Select(m => m.Host.Length > 0 ? m.Host : m.Mac))), ("Relevé le", loc.Port.Read.ToString("dd/MM/yyyy HH:mm")));
+        else if (net.Ports.Count > 0) Card("Branché sur", ("Switch", _main.Store.MacsOf(p).Count == 0 ? "Inconnu : il faut l'inventaire pour avoir l'adresse MAC." : "MAC non vue au dernier relevé (poste éteint, ou switch non ajouté)."));
         if (i == null) wrap.Children.Add(Ui.Card(Ui.Stack(8, Ui.H2("Pas encore d'inventaire"), Ui.Body(p.State == "Prêt" || p.State == "Non testé" ? "Cliquez sur « Actualiser » pour le lire." : "Il faut d'abord que le poste réponde par WinRM.")), margin: new Thickness(0, 0, 12, 12)));
         else
         {

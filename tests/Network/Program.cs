@@ -1,0 +1,87 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using ParcToolkit.Network;
+
+// Relevé réel : dotnet run --project tests/Network -- chemin\releve-switch.txt
+var failed = 0;
+void Check(string name, bool ok, object? got = null) { Console.WriteLine($"{(ok ? "OK   " : "ECHEC")} {name}{(ok ? "" : " -> " + got)}"); if (!ok) failed++; }
+var known = new Dictionary<string, (string, string)> { ["02:00:5E:00:00:35"] = ("192.0.2.35", "PC-ESSAI-35") };
+
+if (args.Length == 1 && File.Exists(args[0]))
+{
+    using var real = new FakeSwitch(args[0]);
+    var conf = new SwitchConf { Host = "127.0.0.1", Port = real.Port, Community = "essai" };
+    var j = await SwitchJob.RunAsync(new[] { conf }, known, false, Console.WriteLine, default);
+    foreach (var e in j.Errors) Console.WriteLine("ERREUR " + e.Value);
+    foreach (var r in j.Results.Values) { foreach (var w in r.Warnings) Console.WriteLine("! " + w); foreach (var p in r.Ports) Console.WriteLine($"{p.Name,-12} {p.StateText,-10} VLAN {p.VlanText,-12} {p.Role,-16} {p.Poe,-22} {p.Macs.Count,3} MAC  {p.DeviceType}  {p.NeighborText}"); }
+    return j.Errors.Count;
+}
+
+using (var sw = new FakeSwitch(Path.Combine(AppContext.BaseDirectory, "data", "switch-simule.txt")))
+{
+    var conf = new SwitchConf { Host = "127.0.0.1", Port = sw.Port, Community = "essai" };
+    var j = await SwitchJob.RunAsync(new[] { conf }, known, false, _ => { }, default);
+    Check("switch lu sans erreur", j.Errors.Count == 0 && j.Results.Count == 1, string.Join(";", j.Errors.Values));
+    var net = new NetworkData();
+    net.Replace(j.Results, DateTime.Now);
+    SwitchPort P(string n) => net.Ports.Single(p => p.Name == n);
+    Check("ports physiques et agrégat, sans interface VLAN", net.Ports.Count == 8, net.Ports.Count);
+    Check("modèle et version", conf.Version_ == "15.2(7)E3" && conf.Model.StartsWith("C2960X"), conf.Model + conf.Version_);
+    Check("MAC propres au switch ignorées", P("Gi1/0/1").Macs.Count == 1, P("Gi1/0/1").Macs.Count);
+    Check("IP par la table ARP", P("Gi1/0/1").Macs[0].Ip == "192.0.2.34", P("Gi1/0/1").Macs[0].Ip);
+    Check("IP et nom par les fiches", P("Gi1/0/2").Macs.Any(m => m.Host == "PC-ESSAI-35" && m.Ip == "192.0.2.35"));
+    Check("téléphone avec PC derrière", P("Gi1/0/2").Type == "Téléphone IP + PC" && P("Gi1/0/2").Vlan == "10 (voix 20)", P("Gi1/0/2").Type + P("Gi1/0/2").Vlan);
+    Check("PoE par membre de pile", P("Gi1/0/2").Poe.Contains("Alimenté") && P("Gi2/0/1").Poe.Contains("Défaut"), P("Gi1/0/2").Poe + P("Gi2/0/1").Poe);
+    Check("borne Cisco AIR- non prise pour un switch", P("Gi1/0/3").Type == "Borne Wi-Fi" && !P("Gi1/0/3").Uplink, P("Gi1/0/3").Type);
+    Check("agrégat et son membre = uplink", P("Po1").Uplink && P("Gi1/0/49").Uplink);
+    Check("voisin switch proposé, borne exclue", j.NewNeighbors.SequenceEqual(new[] { "192.0.2.1" }), string.Join(",", j.NewNeighbors));
+    Check("port libre depuis 60 jours", P("Gi1/0/4").State == "Libre" && (int)P("Gi1/0/4").SinceDays == 60, P("Gi1/0/4").SinceDays);
+    Check("port désactivé", P("Gi2/0/2").State == "Désactivé");
+    Check("poste localisé avec certitude", net.Locate(new[] { "02-00-5E-00-00-34" }) is { Certain: true, Port.Name: "Gi1/0/1" });
+    Check("derrière un uplink : pas de certitude", net.Locate(new[] { "02:00:5E:00:00:60" }) is { Certain: false });
+    Check("MAC inconnue", net.Locate(new[] { "02:00:5E:00:00:FE" }) == null);
+    net.Replace(j.Results, DateTime.Now);
+    Check("second relevé sans doublon", net.Ports.Count == 8);
+    var bad = await SwitchJob.RunAsync(new[] { new SwitchConf { Host = "127.0.0.1", Port = sw.Port, Community = "faux" } }, known, false, _ => { }, default);
+    Check("mauvaise community signalée", bad.Errors.Count == 1 && bad.Results.Count == 0);
+}
+
+const string xml = "<?xml version=\"1.0\"?><!DOCTYPE nmaprun><nmaprun><host><status state=\"up\"/><address addr=\"192.0.2.90\" addrtype=\"ipv4\"/><address addr=\"02:00:5e:00:00:90\" addrtype=\"mac\" vendor=\"Hikvision\"/><ports><port protocol=\"tcp\" portid=\"554\"><state state=\"open\"/><service name=\"rtsp\"/></port></ports></host>";
+var f = Path.GetTempFileName();
+File.WriteAllText(f, xml);
+var hosts = new Dictionary<string, NmapHost>();
+Check("XML nmap interrompu lu", NmapParser.Parse(f, hosts, new StringBuilder()) == 1);
+File.Delete(f);
+var n2 = new NetworkData();
+n2.Merge(hosts.Values);
+Check("caméra reconnue", n2.Devices[0].Type == "Caméra IP" && n2.Devices[0].Ports.Contains("554"), n2.Devices[0].Type);
+n2.SetReference();
+n2.Merge(new[] { new NmapHost { Ip = "192.0.2.91", Mac = "02:00:5E:00:00:90" }, new NmapHost { Ip = "192.0.2.92", Mac = "02:00:5E:00:00:92" } });
+Check("même MAC, nouvelle IP : même appareil, type et ports gardés", n2.Devices.Count == 2 && n2.Devices[0] is { Ip: "192.0.2.91", Type: "Caméra IP", IsNew: false } && n2.Devices[0].Ports.Contains("554"));
+Check("nouvel appareil signalé", n2.Devices[1].IsNew);
+Check("recherche MAC toutes écritures", MacAddress.Contains("02:00:5E:00:00:90", "0200.5e00.0090") && MacAddress.Contains("02:00:5E:00:00:90", "5e-00-00") && !MacAddress.Contains("19:21:68:10:00:00", "192.168.10"));
+var lib = new List<NmapScript> { new() { Name = "smb-brute", Categories = { "intrusive", "brute" } }, new() { Name = "http-title", Categories = { "safe" } } };
+Check("scripts intrusifs repérés", NmapRunner.RiskyScripts("-p 445 --script=smb-*,http-title", lib).SequenceEqual(new[] { "smb-brute" }) && NmapRunner.RiskyScripts("--script vuln", lib).Count == 1 && NmapRunner.RiskyScripts("--script http-title", lib).Count == 0);
+Check("arguments nmap", NmapRunner.BuildArgs(ScanProfiles.All[0], "192.0.2.0/24") == "-sn -PR -PE -PS22,80,443,3389 -PA80 -T4 192.0.2.0/24", NmapRunner.BuildArgs(ScanProfiles.All[0], "192.0.2.0/24"));
+
+if (NmapRunner.Find("") is { Length: > 0 } nmap)
+{
+    var r = await NmapRunner.RunAsync(nmap, "-sT -Pn -p 1 127.0.0.1", _ => { }, _ => { }, default);
+    Check("nmap réel", r.Code == 0 && r.Hosts.Count == 1, r.Code);
+    using var stop = new CancellationTokenSource(1500);
+    var t = DateTime.Now;
+    await NmapRunner.RunAsync(nmap, "-sT -Pn -p- --max-rate 5 127.0.0.1", _ => { }, _ => { }, stop.Token);
+    Check("arrêt de nmap", (DateTime.Now - t).TotalSeconds < 15);
+}
+else Console.WriteLine("IGNORÉ nmap réel : nmap absent");
+if (Environment.GetEnvironmentVariable("PTK_SNMPV3_PORT") is { } v3)
+{
+    using var c = new SnmpClient(new SnmpCreds { Host = "127.0.0.1", Port = int.Parse(v3), Version = 3, User = "lecteur", AuthPass = "authsecret1", PrivPass = "privsecret1" });
+    Check("SNMPv3 SHA + AES", c.Get("1.3.6.1.2.1.1.1.0")[0].AsString().StartsWith("Cisco"));
+}
+Console.WriteLine(failed == 0 ? "Tout est bon." : $"{failed} échec(s).");
+return failed;

@@ -1,4 +1,5 @@
 using System;
+using ParcToolkit.Network;
 
 namespace ParcToolkit.Services;
 
@@ -35,6 +36,23 @@ static class DemoData
         Add("PC-ATELIER-02", "WinRM fermé", "192.0.2.42", "", "Windows 11 Professionnel", "Atelier").Checked = true;
         Add("PC-DIRECTION-01", "Accès refusé", "192.0.2.11", "", "Windows 11 Professionnel", "Direction");
         Add("PC-REUNION", "Hors ligne", "192.0.2.60", "", "Windows 11 Professionnel", "Salles");
+        s.Switches.Add(new() { Name = "SW-ETAGE-1", Host = "192.0.2.10", User = "parctoolkit", Model = "C2960X-UNIVERSALK9-M 15.2(7)E3", Status = "Lu, 5 ports, 5 MAC" });
+        SwitchPort Port(int i, string alias, string state, string vlan, string poe, string type, double since, params PortMac[] macs) => new()
+        { SwitchHost = "192.0.2.10", Switch = "SW-ETAGE-1", Index = i, Name = "Gi1/0/" + i, Alias = alias, State = state, Speed = state == "Connecté" ? "1 G" : "", Vlan = vlan, Poe = poe, Role = "Accès", Type = type, SinceDays = since, Read = now, Macs = new(macs) };
+        s.Network.Ports.Add(Port(1, "Accueil", "Connecté", "10", "", "PC / Serveur", 3, new PortMac { Mac = "02:00:5E:00:00:21", Vlan = 10, Ip = "192.0.2.21", Host = "PC-ACCUEIL-01" }));
+        s.Network.Ports.Add(Port(2, "Comptabilité 2", "Connecté", "10 (voix 20)", "⚡ Alimenté (classe 3)", "Téléphone IP + PC", 12, new PortMac { Mac = "02:00:5E:00:00:34", Vlan = 10, Ip = "192.0.2.34", Host = "PC-COMPTA-04" }, new PortMac { Mac = "02:00:5E:00:00:80", Vlan = 20, Ip = "192.0.2.80", Host = "TEL-204" }));
+        s.Network.Ports.Add(Port(3, "", "Libre", "10", "", "", 214));
+        s.Network.Ports.Add(Port(4, "Caméra parking", "Connecté", "30", "⚡ Alimenté (classe 2)", "Caméra IP", 80, new PortMac { Mac = "02:00:5E:00:00:90", Vlan = 30, Ip = "192.0.2.90" }));
+        var up = Port(24, "Vers le coeur", "Connecté", "Trunk", "", "Switch / Routeur", 300, new PortMac { Mac = "02:00:5E:00:00:01", Vlan = 10 });
+        up.Uplink = up.Trunk = true; up.Role = "Uplink"; up.Neighbor = "SW-COEUR [Gi1/0/24]";
+        s.Network.Ports.Add(up);
+        void Dev(string ip, string mac, string host, string vendor, string type, string ports) => s.Network.Devices.Add(new() { Ip = ip, Mac = mac, Host = host, Vendor = vendor, Type = type, Ports = ports, Seen = now });
+        Dev("192.0.2.21", "02:00:5E:00:00:21", "PC-ACCUEIL-01", "", "Windows", "135 msrpc, 445 microsoft-ds, 5985 http");
+        Dev("192.0.2.34", "02:00:5E:00:00:34", "PC-COMPTA-04", "", "Windows", "135 msrpc, 445 microsoft-ds, 5985 http");
+        Dev("192.0.2.80", "02:00:5E:00:00:80", "TEL-204", "Yealink", "Téléphone IP", "80 http, U:5060 sip");
+        Dev("192.0.2.90", "02:00:5E:00:00:90", "", "Hikvision", "Caméra IP", "80 http, 554 rtsp, 8000 http-alt");
+        s.Network.SetReference();
+        Dev("192.0.2.117", "02:00:5E:00:01:17", "", "Inconnu", "Appareil web", "80 http");
         s.AddJournal(new() { Time = now.AddHours(-3), Technician = "admin.demo", Computer = "PC-COMPTA-04", Action = "Vider la file d'impression", Status = "OK", Details = "File d'impression vidée (3 fichier(s)), spouleur redémarré." });
         s.AddJournal(new() { Time = now.AddMinutes(-20), Technician = "admin.demo", Computer = "PC-COMPTA-04", Action = "Inventaire", Status = "OK", Details = "Inventaire lu." });
     }

@@ -80,4 +80,24 @@ public static class Ui
         HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         Focusable = false,
     };
+
+    /// <summary>Colonne de texte : points de suspension si trop long, valeur complète au survol.</summary>
+    public static DataGridTextColumn Column(string header, string path, double width, double min = 70)
+    {
+        var style = new Style(typeof(TextBlock));
+        style.Setters.Add(new Setter(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis));
+        style.Setters.Add(new Setter(FrameworkElement.ToolTipProperty, new System.Windows.Data.Binding(path) { Mode = System.Windows.Data.BindingMode.OneWay }));
+        return new() { Header = header, Binding = new System.Windows.Data.Binding(path) { Mode = System.Windows.Data.BindingMode.OneWay }, Width = new DataGridLength(width, DataGridLengthUnitType.Star), MinWidth = min, ElementStyle = style };
+    }
+
+    public static TextBlock Label(string text) => new() { Text = text, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+
+    public static T Named<T>(T e, string name) where T : DependencyObject { System.Windows.Automation.AutomationProperties.SetName(e, name); return e; }
+
+    /// <summary>Ouvre une adresse dans le programme associé (navigateur, lecteur vidéo…).</summary>
+    public static void Open(string url)
+    {
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); }
+        catch (System.ComponentModel.Win32Exception ex) { MessageBox.Show($"Impossible d'ouvrir {url} : {ex.Message}", "Parc Toolkit"); }
+    }
 }

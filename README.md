@@ -16,13 +16,15 @@ Application Windows pour gérer un parc de postes du domaine par WinRM, sans age
 
 L'exécutable n'est pas signé : SmartScreen peut demander « Informations complémentaires » > « Exécuter quand même ».
 
-## Ce que fait la version 0.1 (V1a)
+## Ce que fait la version 0.2 (V1a + V1b)
 
 | Page | Contenu |
 |---|---|
-| Recherche | Un poste par nom, utilisateur, IP, MAC ou numéro de série |
+| Recherche | Un poste par nom, utilisateur, IP, MAC ou numéro de série ; sinon un appareil du réseau ou un port de switch |
 | Parc | Active Directory, CSV ou saisie ; état, inventaire, alertes ; actions sur les postes cochés ; export CSV |
-| Fiche | Système, matériel, disques, réseau, sécurité, logiciels, services, processus, historique, note |
+| Fiche | Système, matériel, disques, réseau, sécurité, switch et port où il est branché, logiciels, services, processus, historique, note |
+| Scanner | nmap : découverte, caméras, téléphones, DHCP pirate, imprimantes… ; appareils nouveaux depuis une référence. Demande [nmap avec Npcap](https://nmap.org/download.html#windows) et, pour les MAC, les droits administrateur |
+| Switchs | Ports, VLAN, PoE, appareil branché, ports libres depuis N jours, en SNMP v2c ou v3 lecture seule ; commandes Cisco prêtes à coller |
 | Maintenance | Erreurs 24 h, fichiers temporaires, spouleur, DISM + SFC, DNS, GPO, message, redémarrage |
 | Journal | Chaque action, poste par poste, avec le technicien ; export CSV |
 
@@ -35,7 +37,7 @@ L'exécutable n'est pas signé : SmartScreen peut demander « Informations compl
 
 ## Sécurité
 
-- Authentification Kerberos avec le compte qui lance l'application. Aucun mot de passe demandé ni enregistré.
+- Authentification Kerberos avec le compte qui lance l'application. Aucun mot de passe Windows demandé ni enregistré. Les secrets SNMP sont chiffrés avec le compte Windows qui les saisit (DPAPI).
 - PsExec sert seulement à activer ou désactiver WinRM. Il est téléchargé chez Microsoft après accord, et sa signature est contrôlée avant chaque usage.
 - WinRM activé par l'application n'accepte que les adresses d'administration (pare-feu du poste).
 - Toute action qui modifie un poste montre son effet et la liste des postes, et propose un essai sur un seul poste.
@@ -57,10 +59,12 @@ Configuration ordinateur > Stratégies :
 - `Scripts/Runner.ps1` : exécution en parallèle, locale ou WinRM. `Parc.Core.ps1` : actions sur les postes. `Parc.Local.ps1` : annuaire, tests, PsExec.
 - `tests/Test-Engine.ps1` : essai réel du moteur, lancé à chaque compilation. **Il programme puis annule un redémarrage et change le pare-feu WinRM : à lancer sur une machine de test seulement.**
 
+- `src/ParcToolkit/Network` : SNMP, lecture des switchs et nmap, repris de ScanTool.
+- `tests/Network` : switch **simulé** rejoué en SNMP. Avec un relevé réel : `dotnet run --project tests/Network -- releve-switch.txt`. **La lecture des switchs n'a pas encore été essayée sur du vrai matériel.**
+
 Créer une release : Actions > Build > Run workflow, saisir la version.
 
 ## Suite
 
-- **V1b** : scanner réseau (NetScanAdmin) et carte des switchs (SwitchMap), reliés aux fiches par MAC, IP et nom.
 - **V2** : actions d'Office Toolkit sur un ou plusieurs postes.
 - **V3** : scripts personnels, installation de logiciels, Windows Update, rapports.
