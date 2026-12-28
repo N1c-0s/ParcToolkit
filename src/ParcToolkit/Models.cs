@@ -1,0 +1,134 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Globalization;
+using System.Linq;
+using System.Text.Json.Serialization;
+
+namespace ParcToolkit;
+
+public enum LogLevel { Info, Ok, Attention, Erreur }
+
+public sealed record LogEntry(DateTime Time, string Computer, LogLevel Level, string Message)
+{
+    public string TimeText => Time.ToString("HH:mm:ss");
+    public string LevelText => Level.ToString().ToUpperInvariant();
+    public string Text => Computer.Length > 0 && Computer != "-" ? $"{Computer} · {Message}" : Message;
+}
+
+public sealed class DiskInfo { public string Letter { get; set; } = ""; public double SizeGB { get; set; } public double FreeGB { get; set; } }
+public sealed class PhysicalDiskInfo { public string Name { get; set; } = ""; public string Media { get; set; } = ""; public string Health { get; set; } = ""; }
+public sealed class NetworkInfo { public string Name { get; set; } = ""; public string Mac { get; set; } = ""; public string Ip { get; set; } = ""; public string Gateway { get; set; } = ""; public bool Dhcp { get; set; } }
+public sealed class AntivirusInfo { public string Name { get; set; } = ""; public bool Active { get; set; } public bool UpToDate { get; set; } }
+public sealed class SoftwareInfo { public string Name { get; set; } = ""; public string Version { get; set; } = ""; public string Publisher { get; set; } = ""; }
+public sealed class ServiceItem { public string Name { get; set; } = ""; public string Title { get; set; } = ""; public string State { get; set; } = ""; public string Start { get; set; } = ""; public string Account { get; set; } = ""; }
+public sealed class ProcessItem { public int Id { get; set; } public string Name { get; set; } = ""; public double MemoryMB { get; set; } public double CpuSec { get; set; } }
+
+public sealed record Alert(string Kind, string Text);
+
+public sealed class Inventory
+{
+    public string Date { get; set; } = "";
+    public string Domain { get; set; } = "";
+    public string Manufacturer { get; set; } = "";
+    public string Model { get; set; } = "";
+    public string Serial { get; set; } = "";
+    public string Bios { get; set; } = "";
+    public string Cpu { get; set; } = "";
+    public double RamGB { get; set; }
+    public bool Laptop { get; set; }
+    public bool Server { get; set; }
+    public string Os { get; set; } = "";
+    public string Release { get; set; } = "";
+    public string Build { get; set; } = "";
+    public string Installed { get; set; } = "";
+    public string LastBoot { get; set; } = "";
+    public string LastUpdate { get; set; } = "";
+    public bool RebootPending { get; set; }
+    public string User { get; set; } = "";
+    public string BitLocker { get; set; } = "";
+    public string Office { get; set; } = "";
+    public string OfficeVersion { get; set; } = "";
+    public List<AntivirusInfo> Antivirus { get; set; } = new();
+    public List<DiskInfo> Disks { get; set; } = new();
+    public List<PhysicalDiskInfo> PhysicalDisks { get; set; } = new();
+    public List<NetworkInfo> Networks { get; set; } = new();
+    public List<SoftwareInfo> Software { get; set; } = new();
+
+    static DateTime? Day(string s) => DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : null;
+
+    /// <summary>Points à surveiller, du plus grave au moins grave.</summary>
+    public List<Alert> Alerts()
+    {
+        var l = new List<Alert>();
+        var read = Day(Date) ?? DateTime.Now;
+        foreach (var d in PhysicalDisks.Where(d => d.Health.Length > 0 && d.Health != "Healthy"))
+            l.Add(new("error", $"Disque {d.Name} : état {d.Health}, sauvegarder et remplacer"));
+        foreach (var d in Disks.Where(d => d.SizeGB > 0 && (d.FreeGB / d.SizeGB < 0.10 || d.FreeGB < 10)))
+            l.Add(new(d.FreeGB < 5 ? "error" : "warn", $"{d.Letter} presque plein : {d.FreeGB:0.#} Go libres"));
+        if (!Server && Antivirus.Count > 0 && !Antivirus.Any(a => a.Active)) l.Add(new("error", "Aucun antivirus actif"));
+        foreach (var a in Antivirus.Where(a => a.Active && !a.UpToDate)) l.Add(new("warn", $"{a.Name} : signatures anciennes"));
+        if (Os.Contains("Windows 10") && !Os.Contains("LTSC")) l.Add(new("warn", "Windows 10 : support standard terminé le 14/10/2025"));
+        if (Laptop && BitLocker == "Désactivé") l.Add(new("warn", "Portable sans BitLocker actif"));
+        if (RebootPending) l.Add(new("warn", "Redémarrage en attente"));
+        if (!Server && Day(LastBoot) is DateTime b && (read - b).TotalDays > 30) l.Add(new("warn", $"Pas redémarré depuis {(int)(read - b).TotalDays} jours"));
+        if (Day(LastUpdate) is DateTime u && (read - u).TotalDays > 60) l.Add(new("warn", $"Dernière mise à jour Windows : {u:dd/MM/yyyy}"));
+        return l.OrderBy(a => a.Kind == "error" ? 0 : 1).ToList();
+    }
+}
+
+public sealed class Poste : INotifyPropertyChanged
+{
+    public event PropertyChangedEventHandler? PropertyChanged;
+    public void Changed() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
+
+    public string Name { get; set; } = "";
+    public string Os { get; set; } = "";
+    public string Ou { get; set; } = "";
+    public string Description { get; set; } = "";
+    public string LastLogon { get; set; } = "";
+    public string State { get; set; } = "Non testé";
+    public string Ip { get; set; } = "";
+    public string User { get; set; } = "";
+    public string Tested { get; set; } = "";
+    public string Note { get; set; } = "";
+    public Inventory? Inventory { get; set; }
+
+    bool _checked;
+    [JsonIgnore]
+    public bool Checked
+    {
+        get => _checked;
+        set { if (_checked == value) return; _checked = value; PropertyChanged?.Invoke(this, new(nameof(Checked))); CheckedChanged?.Invoke(); }
+    }
+    public static event Action? CheckedChanged;
+
+    [JsonIgnore] public int AlertCount => Inventory?.Alerts().Count ?? 0;
+    [JsonIgnore] public string AlertText => Inventory == null ? "Pas d'inventaire" : AlertCount == 0 ? "Rien à signaler" : Inventory.Alerts()[0].Text + (AlertCount > 1 ? $"  (+{AlertCount - 1})" : "");
+    [JsonIgnore] public string Model => Inventory?.Model ?? "";
+    [JsonIgnore] public string OsText => Inventory == null ? Os : $"{Inventory.Os.Replace("Microsoft ", "")} {Inventory.Release}".Trim();
+
+    public bool Matches(string q) =>
+        q.Length == 0 ||
+        new[] { Name, User, Ip, Os, Ou, Description, Note, Inventory?.Serial, Inventory?.Model }.Any(x => x?.Contains(q, StringComparison.OrdinalIgnoreCase) == true) ||
+        MatchesMac(q);
+
+    bool MatchesMac(string q)
+    {
+        static string Hex(string s) => new(s.Where(char.IsAsciiHexDigit).Select(char.ToUpperInvariant).ToArray());
+        if (q.Any(c => !char.IsAsciiHexDigit(c) && c is not (':' or '-' or '.' or ' '))) return false;
+        var h = Hex(q);
+        return h.Length >= 4 && Inventory?.Networks.Any(n => Hex(n.Mac).Contains(h)) == true;
+    }
+}
+
+public sealed class JournalEntry
+{
+    public DateTime Time { get; set; }
+    public string Technician { get; set; } = "";
+    public string Computer { get; set; } = "";
+    public string Action { get; set; } = "";
+    public string Status { get; set; } = "";
+    public string Details { get; set; } = "";
+    [JsonIgnore] public string TimeText => Time.ToString("dd/MM/yyyy HH:mm");
+}

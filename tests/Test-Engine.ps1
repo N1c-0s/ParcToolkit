@@ -1,0 +1,69 @@
+﻿# Essai réel du moteur sous Windows PowerShell 5.1 : en local puis par WinRM sur la même machine.
+$ErrorActionPreference = 'Stop'
+$runner = Join-Path $PSScriptRoot '..\src\ParcToolkit\Scripts\Runner.ps1'
+$me = $env:COMPUTERNAME
+$script:failed = 0
+function Run([string]$Action, $A = @{}, [bool]$Remote = $false, [string[]]$On = @($me)) {
+    $f = [System.IO.Path]::GetTempFileName()
+    [System.IO.File]::WriteAllText($f, (ConvertTo-Json @{ Action = $Action; Computers = $On; Args = $A; Throttle = 4; ForceRemote = $Remote } -Depth 5))
+    @(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $runner -RequestFile $f)
+}
+function Check([string]$Name, $Lines, [scriptblock]$Test) {
+    $ok = $false; try { $ok = [bool](& $Test) } catch { Write-Host $_ }
+    if ($ok) { Write-Host "OK    $Name" } else { $script:failed++; Write-Host "ECHEC $Name"; $Lines | Select-Object -First 12 | ForEach-Object { Write-Host "      $(([string]$_).Substring(0, [math]::Min(400, ([string]$_).Length)))" } }
+}
+function Json($Lines) { ConvertFrom-Json (($Lines | Where-Object { $_ -match '^PTK\|[^|]*\|JSON\|' } | Select-Object -First 1) -split '\|', 4)[3] }
+
+# Activation : le script envoyé par PsExec, exécuté tel quel dans un processus séparé
+. ([scriptblock]::Create([System.IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\src\ParcToolkit\Scripts\Parc.Local.ps1'))))
+$allow = @('127.0.0.1', '192.0.2.50')
+$enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes((Get-WinRmScript 'Enable' $allow)))
+$o = @(powershell.exe -NoProfile -NonInteractive -EncodedCommand $enc)
+Check 'activation WinRM' $o { $LASTEXITCODE -eq 0 -and ($o -match 'Running') }
+$fw = @(Get-NetFirewallRule -Name 'WINRM-HTTP-In-TCP*' | Get-NetFirewallAddressFilter)
+Check 'pare-feu limité aux adresses d''administration' $fw { $fw.Count -gt 0 -and -not ($fw | Where-Object { Compare-Object @($_.RemoteAddress) $allow }) }
+
+foreach ($remote in $false, $true) {
+    $w = if ($remote) { 'WinRM' } else { 'local' }
+    $l = Run 'Get-Inventory' @{} $remote
+    Check "$w inventaire" $l { $j = Json $l; $j.Os -match 'Windows' -and $j.Disks.Count -ge 1 -and $j.Networks[0].Mac -match ':' -and $j.Software.Count -gt 3 -and $l[-1] -match 'DONE\|OK' }
+    $l = Run 'Get-ServiceList' @{} $remote; Check "$w services" $l { (Json $l).Items.Count -gt 50 }
+    $l = Run 'Get-ProcessList' @{} $remote; Check "$w processus" $l { (Json $l).Items.Count -gt 10 }
+    $l = Run 'Show-RecentErrors' @{} $remote; Check "$w erreurs 24 h" $l { $l[-1] -match 'DONE\|(OK|ATTENTION)' }
+    $l = Run 'Clear-DnsCache' @{} $remote; Check "$w cache DNS" $l { $l[-1] -match 'DONE\|OK' }
+    $l = Run 'Clear-PrintQueue' @{} $remote; Check "$w spouleur" $l { $l[-1] -match 'DONE\|OK' -and (Get-Service Spooler).Status -eq 'Running' }
+    $l = Run 'Set-ServiceState' @{ Name = 'Spooler'; Verb = 'Restart' } $remote; Check "$w redémarrer un service" $l { $l[-1] -match 'DONE\|OK' }
+    $l = Run 'Update-GroupPolicy' @{} $remote; Check "$w GPO" $l { $l[-1] -match 'DONE\|OK' }
+    $l = Run 'Restart-Poste' @{ Minutes = 60; Text = 'Essai "accentué" & sûr' } $remote; Check "$w redémarrage programmé" $l { $l[-1] -match 'DONE\|OK' }
+    $l = Run 'Stop-PosteRestart' @{} $remote; Check "$w redémarrage annulé" $l { $l[-1] -match 'DONE\|OK' }
+    $l = Run 'Clear-TempFiles; whoami' @{} $remote; Check "$w action inconnue refusée" $l { $l[-1] -match 'DONE\|ERREUR' }
+
+    # Fichiers temporaires : ancien supprimé, récent gardé, lien non suivi
+    $t = Join-Path $env:SystemRoot 'Temp\ptk-essai'; $out = Join-Path $env:SystemDrive '\ptk-hors-temp'
+    New-Item -ItemType Directory -Force $t, $out | Out-Null
+    foreach ($p in "$t\vieux.tmp", "$out\precieux.txt") { Set-Content $p 'x'; $i = Get-Item $p; $i.CreationTime = $i.LastWriteTime = (Get-Date).AddDays(-30) }
+    Set-Content "$t\recent.tmp" 'x'
+    cmd /c mklink /J "$t\lien" $out | Out-Null
+    $l = Run 'Clear-TempFiles' @{ Days = 7; Simulate = $true } $remote; Check "$w simulation" $l { (Test-Path "$t\vieux.tmp") -and $l[-1] -match 'DONE\|OK' }
+    $l = Run 'Clear-TempFiles' @{ Days = 7; Simulate = $false } $remote
+    Check "$w nettoyage" $l { -not (Test-Path "$t\vieux.tmp") -and (Test-Path "$t\recent.tmp") -and (Test-Path "$out\precieux.txt") }
+    cmd /c rmdir "$t\lien"; Remove-Item $t, $out -Recurse -Force
+}
+$l = Run 'Test-Poste' @{} $false @($me, 'poste-inexistant.invalid')
+Check 'test : poste prêt et poste inconnu' $l { ($l -match "^PTK\|$me\|JSON.*Prêt") -and ($l -match 'inexistant.*Inconnu du DNS') }
+$l = Run 'Get-Inventory' @{} $false @('poste-inexistant.invalid')
+Check 'poste injoignable signalé' $l { $l[-1] -match 'DONE\|ERREUR' }
+$l = Run 'Enable-WinRm' @{ PsExec = 'x'; Addresses = @("1.2.3.4'; calc") } $false @('pc1')
+Check 'adresse invalide refusée' $l { $l -match 'invalide' }
+
+# PsExec réel sur cette machine
+try {
+    $px = Join-Path $env:TEMP 'PsExec64.exe'
+    Invoke-WebRequest 'https://live.sysinternals.com/PsExec64.exe' -OutFile $px -UseBasicParsing
+    if ((Get-AuthenticodeSignature $px).SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw 'signature' }
+    $r = Invoke-PsExec $me $px "Write-Output ('compte ' + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value)"
+    Check 'PsExec en SYSTEM' @($r.Out, $r.Err, $r.Code) { $r.Code -eq 0 -and $r.Out -match 'S-1-5-18' }
+} catch { Write-Host "IGNORÉ PsExec : $($_.Exception.Message)" }
+
+if ($script:failed) { Write-Host "$script:failed échec(s)"; exit 1 }
+exit 0

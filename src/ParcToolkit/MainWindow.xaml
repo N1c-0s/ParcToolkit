@@ -1,0 +1,89 @@
+<Window x:Class="ParcToolkit.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Parc Toolkit" Width="1360" Height="880" MinWidth="1020" MinHeight="640"
+        WindowStartupLocation="CenterScreen" Background="{StaticResource Ground}"
+        FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="14" Foreground="{StaticResource Ink}">
+    <Grid x:Name="Root" Background="{StaticResource Ground}">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="220"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+
+        <DockPanel Background="{StaticResource Pane}">
+            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="18,16,12,14">
+                <Border Width="28" Height="28" CornerRadius="6" Background="{StaticResource Accent}">
+                    <TextBlock Text="PT" Foreground="White" FontWeight="Bold" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+                <StackPanel Margin="10,0,0,0">
+                    <TextBlock Text="Parc Toolkit" FontWeight="SemiBold" FontSize="15"/>
+                    <TextBlock x:Name="VersionText" FontSize="11.5" Foreground="{StaticResource Soft}"/>
+                </StackPanel>
+            </StackPanel>
+            <TextBlock x:Name="AccountText" DockPanel.Dock="Bottom" FontSize="12" Foreground="{StaticResource Soft}" TextWrapping="Wrap" Margin="18,8,14,16"/>
+            <ListBox x:Name="Nav" Background="Transparent" BorderThickness="0" Margin="8,0"
+                     ItemContainerStyle="{StaticResource NavItem}" SelectionChanged="Nav_SelectionChanged"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Sections"/>
+        </DockPanel>
+
+        <Grid Grid.Column="1">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="5"/>
+                <RowDefinition Height="170" MinHeight="80"/>
+            </Grid.RowDefinitions>
+
+            <Border Margin="24,16,24,8" Background="White" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="14,10">
+                <DockPanel>
+                    <TextBlock Text="Rechercher un appareil" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    <Button DockPanel.Dock="Right" Content="Ouvrir la fiche" Style="{StaticResource Primary}" Margin="8,0,0,0" Click="Search_Click"/>
+                    <TextBox x:Name="SearchBox" MinHeight="34" VerticalContentAlignment="Center" KeyDown="SearchBox_KeyDown"
+                             ToolTip="Nom du poste, utilisateur, adresse IP, adresse MAC, numéro de série" AutomationProperties.Name="Rechercher un appareil par nom, utilisateur, IP, MAC ou numéro de série"/>
+                </DockPanel>
+            </Border>
+
+            <ContentControl x:Name="Page" Grid.Row="1" Margin="24,4,24,8" Focusable="False"/>
+            <GridSplitter Grid.Row="2" HorizontalAlignment="Stretch" Background="Transparent" ResizeDirection="Rows"/>
+
+            <Border Grid.Row="3" Margin="24,0,24,16" Background="#1F1F1F" CornerRadius="8" Padding="12,8">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <Button x:Name="CancelButton" Content="Arrêter" Click="Cancel_Click" IsEnabled="False" MinHeight="26" Padding="10,2" Margin="0,0,6,0"/>
+                            <Button Content="Copier" Click="CopyLog_Click" MinHeight="26" Padding="10,2" Margin="0,0,6,0"/>
+                            <Button Content="Effacer" Click="ClearLog_Click" MinHeight="26" Padding="10,2"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="En direct" Foreground="#A0A0A0" FontSize="12" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="BusyText" Foreground="#6CB8FF" FontSize="12" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </DockPanel>
+                    <ListBox x:Name="LogList" Background="Transparent" BorderThickness="0" Foreground="#D4D4D4"
+                             FontFamily="Cascadia Mono, Consolas" FontSize="12.5" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             VirtualizingPanel.IsVirtualizing="True" AutomationProperties.Name="Journal en direct">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ListBoxItem"><ContentPresenter Margin="0,1"/></ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock x:Name="t" TextWrapping="Wrap"><Run Text="{Binding TimeText, Mode=OneWay}"/><Run Text="  "/><Run Text="{Binding Text, Mode=OneWay}"/></TextBlock>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding LevelText}" Value="OK"><Setter TargetName="t" Property="Foreground" Value="#7ED07E"/></DataTrigger>
+                                    <DataTrigger Binding="{Binding LevelText}" Value="ATTENTION"><Setter TargetName="t" Property="Foreground" Value="#F2C04C"/></DataTrigger>
+                                    <DataTrigger Binding="{Binding LevelText}" Value="ERREUR"><Setter TargetName="t" Property="Foreground" Value="#FF8A80"/></DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>

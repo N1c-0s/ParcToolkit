@@ -1,0 +1,138 @@
+﻿# Parc.Local.ps1 - actions lancées depuis le poste d'administration.
+# Chaque fonction écrit des lignes « NIVEAU|texte » dans le pipeline.
+
+function Test-TcpPort([string]$Name, [int]$Port, [int]$TimeoutMs = 1500) {
+    $client = New-Object System.Net.Sockets.TcpClient
+    try {
+        $h = $client.BeginConnect($Name, $Port, $null, $null)
+        if (-not $h.AsyncWaitHandle.WaitOne($TimeoutMs)) { return $false }
+        $client.EndConnect($h)
+        return $true
+    } catch { return $false } finally { $client.Close() }
+}
+
+function Get-AdComputers($Computer, $A) {
+    'INFO|Lecture des ordinateurs dans l''Active Directory...'
+    $s = [adsisearcher]'(&(objectCategory=computer)(!(userAccountControl:1.2.840.113556.1.4.803:=2)))'
+    $s.PageSize = 500
+    if ($A.SearchBase) { $s.SearchRoot = [adsi]("LDAP://" + $A.SearchBase) }
+    [void]$s.PropertiesToLoad.AddRange(@('name', 'operatingsystem', 'distinguishedname', 'description', 'lastlogontimestamp'))
+    $list = @(foreach ($r in $s.FindAll()) {
+        $p = $r.Properties
+        $dn = [string]($p['distinguishedname'] | Select-Object -First 1)
+        $last = ''
+        if ($p['lastlogontimestamp'].Count) { $last = [DateTime]::FromFileTime([long]$p['lastlogontimestamp'][0]).ToString('yyyy-MM-dd') }
+        [pscustomobject]@{
+            Name        = [string]($p['name'] | Select-Object -First 1)
+            Os          = [string]($p['operatingsystem'] | Select-Object -First 1)
+            Ou          = (@([regex]::Matches($dn, 'OU=((?:\\.|[^,])+)') | ForEach-Object { $_.Groups[1].Value }) -join ' < ')
+            Description = [string]($p['description'] | Select-Object -First 1)
+            LastLogon   = $last
+        }
+    })
+    "OK|$($list.Count) ordinateur(s) actif(s) dans l'annuaire."
+    'JSON|' + (ConvertTo-Json -InputObject ([pscustomobject]@{ Kind = 'ad'; Computers = @($list | Sort-Object Name) }) -Depth 4 -Compress)
+}
+
+function Test-Poste($Computer, $A) {
+    $ip = ''; $ping = $false; $user = ''; $state = 'Hors ligne'
+    try { $ip = [string]([System.Net.Dns]::GetHostAddresses($Computer) | Where-Object { $_.AddressFamily -eq 'InterNetwork' } | Select-Object -First 1) } catch { }
+    if ((($Computer -split '\.')[0]) -ieq $env:COMPUTERNAME) {
+        $state = 'Prêt'
+        $user = [string](Get-CimInstance Win32_ComputerSystem).UserName
+    } elseif (-not $ip) {
+        $state = 'Inconnu du DNS'
+    } else {
+        # WinRM est testé même si le ping est bloqué : beaucoup de pare-feu refusent le ping.
+        if (Test-TcpPort $Computer 5985) {
+            $state = 'WinRM fermé'
+            $cim = $null
+            try {
+                $null = Test-WSMan -ComputerName $Computer -ErrorAction Stop
+                $state = 'Accès refusé'
+                $cim = New-CimSession -ComputerName $Computer -OperationTimeoutSec 10 -ErrorAction Stop
+                $user = [string](Get-CimInstance -CimSession $cim -ClassName Win32_ComputerSystem -ErrorAction Stop).UserName
+                $state = 'Prêt'
+            } catch { } finally { if ($cim) { Remove-CimSession $cim } }
+        } else {
+            try { $ping = (New-Object System.Net.NetworkInformation.Ping).Send($Computer, 800).Status -eq 'Success' } catch { }
+            if ($ping -or (Test-TcpPort $Computer 445)) { $state = 'WinRM fermé' }
+        }
+    }
+    'JSON|' + (ConvertTo-Json -InputObject ([pscustomobject]@{ Kind = 'test'; State = $state; Ip = $ip; User = $user }) -Compress)
+}
+
+function Get-WinRmScript([string]$Mode, [string[]]$Addresses) {
+    if ($Mode -eq 'Disable') {
+        return @'
+$ErrorActionPreference = 'Stop'
+if ((Get-CimInstance Win32_OperatingSystem).ProductType -ne 1) { Write-Output 'Serveur : WinRM laisse actif.'; exit 3 }
+Disable-PSRemoting -Force -WarningAction SilentlyContinue
+Get-NetFirewallRule -Name 'WINRM-HTTP-In-TCP*' -ErrorAction SilentlyContinue | Disable-NetFirewallRule
+Stop-Service WinRM -Force
+Set-Service WinRM -StartupType Manual
+Write-Output 'WinRM desactive.'
+'@
+    }
+    $list = (@($Addresses) | ForEach-Object { "'$_'" }) -join ','
+    $script = @'
+$ErrorActionPreference = 'Stop'
+Enable-PSRemoting -Force -SkipNetworkProfileCheck -WarningAction SilentlyContinue | Out-Null
+Set-Service WinRM -StartupType Automatic
+$addr = @(__LIST__)
+if ($addr.Count) { Get-NetFirewallRule -Name 'WINRM-HTTP-In-TCP*' | Set-NetFirewallRule -RemoteAddress $addr }
+Write-Output ('Service WinRM : ' + (Get-Service WinRM).Status)
+'@
+    return $script.Replace('__LIST__', $list)
+}
+
+function Invoke-PsExec([string]$Computer, [string]$PsExec, [string]$Script) {
+    $enc = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes("`$ProgressPreference='SilentlyContinue';" + $Script))
+    $psi = New-Object System.Diagnostics.ProcessStartInfo $PsExec
+    $psi.Arguments = "\\$Computer -accepteula -nobanner -n 20 -s -h powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -OutputFormat Text -EncodedCommand $enc"
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $out = $p.StandardOutput.ReadToEndAsync()
+    $err = $p.StandardError.ReadToEndAsync()
+    if (-not $p.WaitForExit(180000)) { try { $p.Kill() } catch { }; throw 'PsExec n''a pas répondu en 3 minutes.' }
+    [pscustomobject]@{ Code = $p.ExitCode; Out = ([string]$out.Result).Trim(); Err = ([string]$err.Result).Trim() }
+}
+
+function Set-WinRmState($Computer, $A, [string]$Mode) {
+    if ($Computer -notmatch '^[A-Za-z0-9][A-Za-z0-9.\-]{0,253}$') { "ERREUR|Nom de poste invalide : $Computer"; return }
+    $addr = @($A.Addresses | Where-Object { $_ })
+    foreach ($x in $addr) {
+        if ($x -notmatch '^\d{1,3}(\.\d{1,3}){3}(/\d{1,2})?$') { "ERREUR|Adresse d'administration invalide : $x"; return }
+    }
+    if (-not (Test-TcpPort $Computer 445 3000)) {
+        'ERREUR|Port 445 fermé ou poste éteint : PsExec ne peut pas se connecter. Utilisez la GPO, ou ouvrez « Partage de fichiers et d''imprimantes ».'
+        return
+    }
+    'INFO|Connexion par PsExec...'
+    $r = Invoke-PsExec $Computer $A.PsExec (Get-WinRmScript $Mode $addr)
+    if ($r.Out) { "INFO|$($r.Out)" }
+    if ($r.Code -eq 3 -and $Mode -eq 'Disable') { 'ATTENTION|Ce poste est un serveur : WinRM n''a pas été désactivé.'; return }
+    if ($r.Code -ne 0) {
+        "ERREUR|PsExec a terminé avec le code $($r.Code). $($r.Err) Causes fréquentes : compte sans droits administrateur sur le poste, partage ADMIN$ fermé, antivirus."
+        return
+    }
+    if ($Mode -eq 'Disable') { 'OK|WinRM désactivé.'; 'JSON|{"Kind":"test","State":"WinRM fermé","Ip":"","User":""}'; return }
+    try { $null = Test-WSMan -ComputerName $Computer -ErrorAction Stop }
+    catch { 'ERREUR|Commande passée, mais le poste ne répond pas par WinRM depuis ici. Vérifiez les adresses d''administration dans Réglages et le pare-feu.'; return }
+    'OK|WinRM actif et vérifié.'
+    Test-Poste $Computer $A
+}
+
+function Enable-WinRm($Computer, $A) { Set-WinRmState $Computer $A 'Enable' }
+function Disable-WinRm($Computer, $A) { Set-WinRmState $Computer $A 'Disable' }
+
+function Invoke-ParcAction([string]$Computer, [string]$Action, [string]$ArgsJson) {
+    try {
+        if (@('Get-AdComputers', 'Test-Poste', 'Enable-WinRm', 'Disable-WinRm') -notcontains $Action) { throw "Action inconnue : $Action" }
+        & $Action $Computer (ConvertFrom-Json -InputObject $ArgsJson)
+    } catch { "ERREUR|$($_.Exception.Message)" }
+    'END|'
+}
