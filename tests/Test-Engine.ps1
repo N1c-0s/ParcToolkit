@@ -61,8 +61,9 @@ try {
     $px = Join-Path $env:TEMP 'PsExec64.exe'
     Invoke-WebRequest 'https://live.sysinternals.com/PsExec64.exe' -OutFile $px -UseBasicParsing
     if ((Get-AuthenticodeSignature $px).SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw 'signature' }
-    $r = Invoke-PsExec $me $px "Write-Output ('compte ' + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value)"
-    Check 'PsExec en SYSTEM' @($r.Out, $r.Err, $r.Code) { $r.Code -eq 0 -and $r.Out -match 'S-1-5-18' }
+    # Le texte de sortie de PsExec se perd parfois : comme l'application, l'essai se fie au code de retour.
+    $r = Invoke-PsExec $me $px "if ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -eq 'S-1-5-18') { exit 7 } else { exit 8 }"
+    Check 'PsExec en SYSTEM' @($r.Err, $r.Code) { $r.Code -eq 7 }
 } catch { Write-Host "IGNORÉ PsExec : $($_.Exception.Message)" }
 
 if ($script:failed) { Write-Host "$script:failed échec(s)"; exit 1 }
