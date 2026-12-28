@@ -33,7 +33,8 @@ L'exécutable n'est pas signé : SmartScreen peut demander « Informations compl
 ### États d'un poste
 
 - **Prêt** : WinRM répond et votre compte est accepté.
-- **WinRM fermé** : le poste est allumé, WinRM non.
+- **WinRM fermé** : le poste est allumé et son port 445 est ouvert : PsExec peut activer WinRM.
+- **Ping seulement** : l'adresse répond, mais rien d'autre. Pare-feu fermé, ou DNS périmé qui désigne un autre appareil. PsExec ne marchera pas : passer par la GPO.
 - **Accès refusé** : WinRM répond, mais la lecture échoue avec ce compte.
 - **Hors ligne** / **Inconnu du DNS**.
 
@@ -46,6 +47,8 @@ L'exécutable n'est pas signé : SmartScreen peut demander « Informations compl
 - Redémarrage sur plus de 5 postes : il faut retaper leur nombre.
 
 Fiches, réglages et journal : `%APPDATA%\ParcToolkit`. Les fiches contiennent des noms d'utilisateurs et l'inventaire du parc.
+
+WinRM ne peut être activé par l'application que sur Windows 10 et 11.
 
 ## Activer WinRM par GPO (recommandé pour tout le parc)
 

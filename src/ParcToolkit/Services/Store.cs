@@ -93,6 +93,7 @@ public sealed class Store
                     try { if (JsonSerializer.Deserialize<JournalEntry>(line) is { } j) Journal.Add(j); } catch (JsonException) { }
         }
         Network.Refresh();
+        RefreshSameIp();
         Settings.AdminAddresses ??= string.Join(", ", LocalAddresses());
     }
 
@@ -153,6 +154,19 @@ public sealed class Store
         if (_readOnly) return;
         Directory.CreateDirectory(Dir);
         File.AppendAllText(JournalFile, JsonSerializer.Serialize(e, Json) + Environment.NewLine);
+    }
+
+    public void RefreshSameIp()
+    {
+        var groups = Postes.Where(p => p.Ip.Length > 0).GroupBy(p => p.Ip).ToDictionary(g => g.Key, g => g.ToList());
+        foreach (var p in Postes)
+        {
+            var others = p.Ip.Length > 0 ? groups[p.Ip].Where(o => o != p).Select(o => o.Name).ToList() : new();
+            var text = others.Count == 0 ? "" : others[0] + (others.Count > 1 ? $" (+{others.Count - 1})" : "");
+            if (p.SameIp == text) continue;
+            p.SameIp = text;
+            p.Changed();
+        }
     }
 
     public Poste? Find(string name) => Postes.FirstOrDefault(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase));

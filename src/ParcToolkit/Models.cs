@@ -105,7 +105,12 @@ public sealed class Poste : INotifyPropertyChanged
     public static event Action? CheckedChanged;
 
     [JsonIgnore] public int AlertCount => Inventory?.Alerts().Count ?? 0;
-    [JsonIgnore] public string AlertText => Inventory == null ? "Pas d'inventaire" : AlertCount == 0 ? "Rien à signaler" : Inventory.Alerts()[0].Text + (AlertCount > 1 ? $"  (+{AlertCount - 1})" : "");
+    /// <summary>Autres postes à qui le DNS donne la même adresse : au moins un enregistrement est périmé.</summary>
+    [JsonIgnore] public string SameIp { get; set; } = "";
+    /// <summary>Jours depuis la dernière connexion au domaine (à 14 jours près) ; null si l'annuaire n'a pas été lu.</summary>
+    [JsonIgnore] public int? DaysSinceLogon => DateTime.TryParse(LastLogon, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? (int)(DateTime.Now - d).TotalDays : null;
+    [JsonIgnore] public bool Inactive => DaysSinceLogon > 90;
+    [JsonIgnore] public string AlertText => SameIp.Length > 0 ? $"DNS à vérifier : même adresse que {SameIp}" : Inventory == null && Inactive ? $"Pas connecté au domaine depuis {DaysSinceLogon} jours" : Inventory == null ? "Pas d'inventaire" : AlertCount == 0 ? "Rien à signaler" : Inventory.Alerts()[0].Text + (AlertCount > 1 ? $"  (+{AlertCount - 1})" : "");
     [JsonIgnore] public List<Alert> DailyAlerts => Inventory?.Alerts().Where(a => a.Daily).ToList() ?? new();
     [JsonIgnore] public string DailyText => string.Join(" · ", DailyAlerts.Select(a => a.Text));
     [JsonIgnore] public string Model => Inventory?.Model ?? "";

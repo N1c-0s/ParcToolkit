@@ -162,6 +162,7 @@ public partial class MainWindow : Window
             await Engine.RunAsync(engine, computers, args, throttle ?? Store.Settings.Throttle, l => Dispatcher.BeginInvoke(() => OnLine(l)), _cts.Token);
             // Laisse passer les dernières lignes déjà en file avant de faire le bilan.
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
+            Store.RefreshSameIp();
             foreach (var pc in pending) Record(pc, _cts.IsCancellationRequested ? "ARRÊTÉE" : "ERREUR", "Pas de résultat reçu.");
             complete = !_cts.IsCancellationRequested;
             if (!complete) AddLog(LogLevel.Attention, "Arrêté ici. Une commande déjà reçue par un poste peut s'y terminer.");

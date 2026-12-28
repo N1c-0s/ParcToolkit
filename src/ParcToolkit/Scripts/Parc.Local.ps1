@@ -56,7 +56,8 @@ function Test-Poste($Computer, $A) {
             } catch { } finally { if ($cim) { Remove-CimSession $cim } }
         } else {
             try { $ping = (New-Object System.Net.NetworkInformation.Ping).Send($Computer, 800).Status -eq 'Success' } catch { }
-            if ($ping -or (Test-TcpPort $Computer 445)) { $state = 'WinRM fermé' }
+            # Une réponse au ping seul ne prouve pas que c'est ce poste : le DNS peut donner une adresse reprise par un autre appareil.
+            if (Test-TcpPort $Computer 445) { $state = 'WinRM fermé' } elseif ($ping) { $state = 'Ping seulement' }
         }
     }
     'JSON|' + (ConvertTo-Json -InputObject ([pscustomobject]@{ Kind = 'test'; State = $state; Ip = $ip; User = $user }) -Compress)
@@ -77,10 +78,14 @@ Write-Output 'WinRM desactive.'
     $list = (@($Addresses) | ForEach-Object { "'$_'" }) -join ','
     $script = @'
 $ErrorActionPreference = 'Stop'
+if ([Environment]::OSVersion.Version.Major -lt 10) { Write-Output 'Windows trop ancien.'; exit 4 }
 Enable-PSRemoting -Force -SkipNetworkProfileCheck -WarningAction SilentlyContinue | Out-Null
 Set-Service WinRM -StartupType Automatic
 $addr = @(__LIST__)
-if ($addr.Count) { Get-NetFirewallRule -Name 'WINRM-HTTP-In-TCP*' | Set-NetFirewallRule -RemoteAddress $addr }
+if ($addr.Count) {
+    try { Get-NetFirewallRule -Name 'WINRM-HTTP-In-TCP*' | Set-NetFirewallRule -RemoteAddress $addr }
+    catch { Get-NetFirewallRule -Name 'WINRM-HTTP-In-TCP*' | Disable-NetFirewallRule -ErrorAction SilentlyContinue; exit 5 }
+}
 Write-Output ('Service WinRM : ' + (Get-Service WinRM).Status)
 '@
     return $script.Replace('__LIST__', $list)
@@ -108,13 +113,18 @@ function Set-WinRmState($Computer, $A, [string]$Mode) {
         if ($x -notmatch '^\d{1,3}(\.\d{1,3}){3}(/\d{1,2})?$') { "ERREUR|Adresse d'administration invalide : $x"; return }
     }
     if (-not (Test-TcpPort $Computer 445 3000)) {
-        'ERREUR|Port 445 fermé ou poste éteint : PsExec ne peut pas se connecter. Utilisez la GPO, ou ouvrez « Partage de fichiers et d''imprimantes ».'
+        $alive = $false
+        try { $alive = (New-Object System.Net.NetworkInformation.Ping).Send($Computer, 800).Status -eq 'Success' } catch { }
+        if ($alive) { 'ERREUR|L''adresse répond au ping, mais le port 445 est fermé : soit le pare-feu du poste le bloque, soit le DNS est périmé et cette adresse appartient à un autre appareil. PsExec ne peut pas se connecter.' }
+        else { 'ERREUR|Poste éteint ou injoignable : aucune réponse au ping ni sur le port 445.' }
         return
     }
     'INFO|Connexion par PsExec...'
     $r = Invoke-PsExec $Computer $A.PsExec (Get-WinRmScript $Mode $addr)
     if ($r.Out) { "INFO|$($r.Out)" }
     if ($r.Code -eq 3 -and $Mode -eq 'Disable') { 'ATTENTION|Ce poste est un serveur : WinRM n''a pas été désactivé.'; return }
+    if ($r.Code -eq 4) { 'ERREUR|Windows 7 ou 8 : non pris en charge. Rien n''a été modifié sur le poste.'; return }
+    if ($r.Code -eq 5) { 'ERREUR|Le pare-feu n''a pas pu être limité à vos adresses : l''accès WinRM a été refermé par sécurité.'; return }
     if ($r.Code -ne 0) {
         "ERREUR|PsExec a terminé avec le code $($r.Code). $($r.Err) Causes fréquentes : compte sans droits administrateur sur le poste, partage ADMIN$ fermé, antivirus."
         return

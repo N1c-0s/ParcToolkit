@@ -56,6 +56,8 @@ $l = Run 'Get-Inventory' @{} $false @('poste-inexistant.invalid')
 Check 'poste injoignable signalé' $l { $l[-1] -match 'DONE\|ERREUR' }
 $l = Run 'Enable-WinRm' @{ PsExec = 'x'; Addresses = @("1.2.3.4'; calc") } $false @('pc1')
 Check 'adresse invalide refusée' $l { $l -match 'invalide' }
+$l = Run 'Enable-WinRm' @{ PsExec = 'x'; Addresses = @() } $false @('192.0.2.1')
+Check 'poste éteint : message clair' $l { $l -match 'éteint ou injoignable' }
 
 # PsExec réel sur cette machine
 try {

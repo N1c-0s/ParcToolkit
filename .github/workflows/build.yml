@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version de la release à créer (ex. 0.3.0). Vide : compiler sans release.'
+        description: 'Version de la release à créer (ex. 0.3.1). Vide : compiler sans release.'
         required: false
         default: ''
 permissions:
@@ -25,9 +25,9 @@ jobs:
         env:
           ASKED: ${{ github.event.inputs.version }}
         run: |
-          $v = '0.3.0'; $release = 'false'
+          $v = '0.3.1'; $release = 'false'
           if ($env:ASKED) {
-            if ($env:ASKED -notmatch '^\d+\.\d+\.\d+$') { Write-Host '::error::Version invalide (attendu : 0.3.0)'; exit 1 }
+            if ($env:ASKED -notmatch '^\d+\.\d+\.\d+$') { Write-Host '::error::Version invalide (attendu : 0.3.1)'; exit 1 }
             $v = $env:ASKED; $release = 'true'
           }
           "version=$v" >> $env:GITHUB_OUTPUT

@@ -16,7 +16,7 @@ public sealed class ParcPage : UserControl
     readonly MainWindow _main;
     readonly ListCollectionView _view;
     readonly TextBox _filter = new() { Width = 220, Margin = new Thickness(0, 0, 8, 0) };
-    readonly ComboBox _state = new() { Width = 190, Margin = new Thickness(0, 0, 8, 0) };
+    readonly ComboBox _state = new() { Width = 230, Margin = new Thickness(0, 0, 8, 0) };
     readonly TextBlock _count = Ui.Small("");
 
     public ParcPage(MainWindow main)
@@ -24,7 +24,7 @@ public sealed class ParcPage : UserControl
         _main = main;
         var store = main.Store;
         _view = new ListCollectionView(store.Postes) { Filter = o => Accept((Poste)o) };
-        foreach (var s in new[] { "Tous les états", "Prêt", "WinRM fermé", "Accès refusé", "Hors ligne", "Non testé", "Avec alerte" }) _state.Items.Add(s);
+        foreach (var s in new[] { "Tous les états", "Prêt", "WinRM fermé", "Ping seulement", "Accès refusé", "Hors ligne", "Inconnu du DNS", "Non testé", "Avec alerte", "Actifs (vus par l'AD, 90 jours)", "Inactifs (plus de 90 jours)", "Même adresse IP" }) _state.Items.Add(s);
         _state.SelectedIndex = 0;
         System.Windows.Automation.AutomationProperties.SetName(_filter, "Filtrer les postes");
         System.Windows.Automation.AutomationProperties.SetName(_state, "Filtrer par état");
@@ -90,7 +90,7 @@ public sealed class ParcPage : UserControl
 
     public void SetFilter(string q) { _state.SelectedIndex = 0; _filter.Text = q; }
 
-    bool Accept(Poste p) => p.Matches(_filter.Text.Trim()) && (_state.SelectedIndex switch { <= 0 => true, 6 => p.AlertCount > 0, _ => p.State == (string)_state.SelectedItem });
+    bool Accept(Poste p) => p.Matches(_filter.Text.Trim()) && ((string?)_state.SelectedItem switch { null or "Tous les états" => true, "Avec alerte" => p.AlertCount > 0, "Actifs (vus par l'AD, 90 jours)" => p.DaysSinceLogon <= 90, "Inactifs (plus de 90 jours)" => p.Inactive, "Même adresse IP" => p.SameIp.Length > 0, var s => p.State == s });
 
     void Refresh() { _view.Refresh(); Count(); }
 

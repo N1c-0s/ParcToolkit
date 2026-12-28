@@ -51,7 +51,7 @@ public sealed class FichePage : UserControl
         }
         var one = new[] { p };
         var badges = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
-        badges.Children.Add(Ui.Badge(p.State, p.State switch { "Prêt" => "ok", "Accès refusé" => "error", "WinRM fermé" => "warn", _ => "neutral" }));
+        badges.Children.Add(Ui.Badge(p.State, p.State switch { "Prêt" => "ok", "Accès refusé" => "error", "WinRM fermé" or "Ping seulement" => "warn", _ => "neutral" }));
         if (p.Tested.Length > 0) badges.Children.Add(Ui.Badge("testé le " + p.Tested, "neutral"));
         if (p.Inventory != null) foreach (var a in p.Inventory.Alerts()) badges.Children.Add(Ui.Badge(a.Text, a.Kind));
         foreach (FrameworkElement b in badges.Children) b.Margin = new Thickness(0, 0, 6, 6);
