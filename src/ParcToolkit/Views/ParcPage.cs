@@ -58,12 +58,22 @@ public sealed class ParcPage : UserControl
         var user = Ui.Column("Utilisateur", nameof(Poste.UserShort), 1, 90); grid.Columns.Add(user);
         grid.Columns.Add(Ui.Column("Adresse IP", nameof(Poste.Ip), 0.9, 100));
         Cell("Disque C:, libre", "DiskCell", 1.15, 130, nameof(Poste.DiskUsed));
-        Cell("État", "StateCell", 1.7, 190, nameof(Poste.LevelRank));
+        Cell("État", "RunCell", 1.7, 190, nameof(Poste.LevelRank));
         grid.MouseDoubleClick += (_, e) => { if (e.OriginalSource is FrameworkElement { DataContext: Poste p }) main.OpenFiche(p); };
         grid.PreviewKeyDown += (_, e) =>
         {
             if (e.Key == System.Windows.Input.Key.Enter && grid.SelectedItem is Poste p) { e.Handled = true; main.OpenFiche(p); }
             if (e.Key == System.Windows.Input.Key.Space && e.OriginalSource is not CheckBox) { e.Handled = true; foreach (var x in grid.SelectedItems.OfType<Poste>().ToList()) x.Checked = !x.Checked; }
+        };
+        // Clic droit : agit sur la ligne visée, ou sur les lignes choisies si elle en fait partie.
+        grid.PreviewMouseRightButtonDown += (_, e) => { if (e.OriginalSource is FrameworkElement { DataContext: Poste p } && !grid.SelectedItems.Contains(p)) grid.SelectedItem = p; };
+        var menu = new ContextMenu();
+        grid.ContextMenu = menu;
+        grid.ContextMenuOpening += (_, e) =>
+        {
+            var l = grid.SelectedItems.OfType<Poste>().ToList();
+            if (l.Count == 0 || e.CursorLeft >= 0 && e.OriginalSource is not FrameworkElement { DataContext: Poste }) { e.Handled = true; return; }
+            PosteMenu.Fill(menu, main, l);
         };
         _all.Click += (_, _) => { var on = _all.IsChecked == true; Many(() => { foreach (var p in _view.Cast<Poste>().ToList()) p.Checked = on; }); };
 
@@ -93,7 +103,7 @@ public sealed class ParcPage : UserControl
         dock.Children.Add(clear); dock.Children.Add(bar);
         _selection = new Border { Background = Art.Color("#DCEAF9"), CornerRadius = new CornerRadius(10), Padding = new Thickness(10, 7, 8, 7), Child = dock };
         _general = new WrapPanel { Margin = new Thickness(0, 7, 0, 7), Children = {
-            Ui.Button("Charger l'Active Directory", async () => await main.RunAsync("Lecture de l'annuaire", "Get-AdComputers", new[] { "-" }, new { store.Settings.SearchBase }, false), store.Postes.Count == 0 ? "Primary" : null),
+            Ui.Button("Charger l'Active Directory", LoadDirectory, store.Postes.Count == 0 ? "Primary" : null),
             Ui.Button("Ajouter un poste", Add), Ui.Button("Importer un CSV", Import), Ui.Button("Exporter", Export), _count } };
         _count.VerticalAlignment = VerticalAlignment.Center; _count.Margin = new Thickness(6, 0, 0, 0);
         _bars.Children.Add(_selection); _bars.Children.Add(_general);
@@ -108,10 +118,30 @@ public sealed class ParcPage : UserControl
         var root = new DockPanel();
         DockPanel.SetDock(top, Dock.Top);
         root.Children.Add(top);
-        root.Children.Add(grid);
+        root.Children.Add(Empty.Over(grid, Nothing));
         Content = root;
         Count();
     }
+
+    void ShowAll() { _level = ""; _state.SelectedIndex = 0; _main.ClearSearch(); Refresh(); }
+
+    /// <summary>Pourquoi la liste est vide, et quoi faire.</summary>
+    FrameworkElement Nothing()
+    {
+        if (_main.Store.Postes.Count == 0)
+            return Empty.Page("parc", "Votre parc est encore vide", "Chargez la liste des ordinateurs du domaine. Rien n'est modifié sur les postes.", ("Charger l'Active Directory", LoadDirectory), ("Ajouter un poste", Add));
+        if (_filter.Length > 0)
+        {
+            var clear = ("Effacer la recherche", (Action)ShowAll);
+            var help = "Essayez avec un nom d'utilisateur, une adresse IP ou un numéro de série.";
+            return ValidName(_filter) ? Empty.Page("search", $"Aucun poste pour « {_filter} »", help, clear, ("Ajouter ce poste", () => { var n = _filter; ShowAll(); Add(n); })) : Empty.Page("search", $"Aucun poste pour « {_filter} »", help, clear);
+        }
+        if (_level is "err" or "warn" || (string?)_state.SelectedItem == "Avec alerte")
+            return Empty.Page("calm", _level == "warn" ? "Rien à voir" : "Rien d'urgent", "Aucun poste dans ce cas d'après les dernières lectures. Vous pouvez prendre un café.", ("Voir tous les postes", ShowAll));
+        return Empty.Page("search", "Aucun poste dans ce cas", "D'après les dernières lectures. Un test de connexion met les états à jour.", ("Voir tous les postes", ShowAll));
+    }
+
+    async void LoadDirectory() => await _main.RunAsync("Lecture de l'annuaire", "Get-AdComputers", new[] { "-" }, new { _main.Store.Settings.SearchBase }, false);
 
     /// <summary>Texte de la recherche, en haut de la fenêtre.</summary>
     public void SetFilter(string q) { q = q.Trim(); if (q == _filter) return; _filter = q; Refresh(); }
@@ -164,7 +194,11 @@ public sealed class ParcPage : UserControl
     public void Add()
     {
         var n = InputDialog.Ask(_main, "Ajouter un poste", "Nom du poste dans le domaine (pas son adresse IP)", "")?.Trim();
-        if (string.IsNullOrEmpty(n)) return;
+        if (!string.IsNullOrEmpty(n)) Add(n);
+    }
+
+    void Add(string n)
+    {
         if (!ValidName(n)) { MessageBox.Show(_main, $"Nom de poste invalide : {n}", "Parc Toolkit"); return; }
         _main.Store.GetOrAdd(n).Checked = true;
         _main.Store.SaveParc();

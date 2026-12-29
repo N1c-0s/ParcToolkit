@@ -57,7 +57,9 @@ public sealed class DevicePage : UserControl
         top.Margin = new Thickness(0, 0, 0, 10);
         var root = new DockPanel();
         DockPanel.SetDock(top, Dock.Top);
-        root.Children.Add(top); root.Children.Add(_grid);
+        root.Children.Add(top); root.Children.Add(Empty.Over(_grid, () => _filter.Text.Trim().Length > 0
+            ? Empty.Page("search", $"Rien pour « {_filter.Text.Trim()} »", "Essayez un nom, une adresse IP, un fabricant ou un emplacement.", ("Effacer le filtre", () => _filter.Text = ""))
+            : Empty.Page("search", $"Aucune {one} connue".Replace("Aucune téléphone connue", "Aucun téléphone connu"), "Un scan du réseau trouve ces appareils et les range ici.", (searches[0].Label, () => { main.ShowPage("Scanner"); main.Scanner.Select(searches[0].Scan); }), ("Ajouter par adresse IP", Add))));
         Content = root;
         main.NetworkChanged += Fill;
         Fill();

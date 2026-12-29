@@ -52,7 +52,8 @@ public sealed class PrinterPage : UserControl
         top.Margin = new Thickness(0, 0, 0, 10);
         var root = new DockPanel();
         DockPanel.SetDock(top, Dock.Top);
-        root.Children.Add(top); root.Children.Add(_grid);
+        root.Children.Add(top); root.Children.Add(Empty.Over(_grid, () => Empty.Page("print", "Aucune imprimante connue", "Un scan du réseau les trouve et les range ici.",
+            ("Chercher sur le réseau", () => { main.ShowPage("Scanner"); main.Scanner.Select("Détecter les imprimantes"); }), ("Ajouter par adresse IP", Add))));
         Content = root;
         main.NetworkChanged += Fill;
         Fill();
@@ -145,6 +146,7 @@ public sealed class MorningPage : UserControl
         var printers = PrinterPage.Sorted(_main);
         if (_main.Store.Postes.Count == 0 && printers.Count == 0) { MessageBox.Show(_main, "Ajoutez d'abord des postes (page Parc) ou des imprimantes (page Imprimantes).", "Parc Toolkit"); return; }
         _run.IsEnabled = false;
+        var batch = _main.Batch();
         try
         {
             if (_main.Store.Postes.Count > 0)
@@ -161,6 +163,6 @@ public sealed class MorningPage : UserControl
             _main.Store.SaveSettings();
             _main.AddLog(LogLevel.Ok, "Relevé du matin terminé.");
         }
-        finally { _run.IsEnabled = true; Fill(); }
+        finally { batch.Dispose(); _run.IsEnabled = true; Fill(); _main.Notify("Relevé du matin", "terminé", false); }
     }
 }

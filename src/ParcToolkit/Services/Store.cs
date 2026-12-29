@@ -30,6 +30,8 @@ public sealed class AppSettings
     /// <summary>Verrouillage après ce nombre de minutes sans activité ; 0 = jamais.</summary>
     public int LockMinutes { get; set; } = 15;
     public bool LockAtStart { get; set; } = true;
+    /// <summary>Notification Windows à la fin d'une action, si l'application est derrière une autre fenêtre.</summary>
+    public bool Notify { get; set; } = true;
     /// <summary>Journal en direct déplié.</summary>
     public bool LogOpen { get; set; }
     public DateTime? MorningRead { get; set; }

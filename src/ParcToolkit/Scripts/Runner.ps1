@@ -2,7 +2,7 @@
 <#
     Runner.ps1 - point d'entrée appelé par ParcToolkit.exe.
     Exécute une action sur un ou plusieurs postes en parallèle et écrit une ligne par événement :
-        PTK|<poste>|<INFO|OK|ATTENTION|ERREUR|JSON|DONE>|<texte>
+        PTK|<poste>|<INFO|OK|ATTENTION|ERREUR|JSON|START|VIA|DONE>|<texte>
     La demande arrive par un fichier JSON : aucune donnée ne passe par la ligne de commande.
 #>
 param([Parameter(Mandatory = $true)][string]$RequestFile)
@@ -54,6 +54,8 @@ $worker = {
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'
     $state = @{ Worst = 0; Ended = $false }
+    # Le tour de ce poste est venu : avant, il attendait une place parmi les postes traités ensemble.
+    $Queue.Enqueue("PTK|$Computer|START|")
     function Send([string]$Line) {
         $kind, $text = $Line -split '\|', 2
         if ($kind -eq 'END') { $state.Ended = $true; return }

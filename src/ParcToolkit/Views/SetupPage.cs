@@ -151,6 +151,7 @@ public sealed class SetupPage : UserControl
         _running = true; Steps();
         _done.Clear(); foreach (var n in names) _done[n] = new();
         void Put(string pc, string step) { var (st, d) = _main.Results.GetValueOrDefault(pc, ("ARRÊTÉE", "Pas de résultat.")); _done[pc].Add(new Line(step, st, d)); }
+        var began = _main.Batch();
         try
         {
             var ok = await _main.RunAsync("Test de connexion", "Test-Poste", names, new { }, false, 24);
@@ -171,7 +172,13 @@ public sealed class SetupPage : UserControl
             if (!ok) foreach (var n in ready) foreach (var s in steps.Skip(_done[n].Count)) _done[n].Add(new Line(s.Title, "NON FAIT", "Préparation arrêtée avant cette étape."));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _main.AddLog(LogLevel.Erreur, "Préparation interrompue : " + ex.Message); }
-        finally { _running = false; Steps(); Report(true); }
+        finally
+        {
+            began.Dispose();
+            _running = false; Steps(); Report(true);
+            var bad = _done.Values.Count(l => l.Any(x => x.Status is "ERREUR" or "ARRÊTÉE" or "NON FAIT"));
+            _main.Notify("Préparation", bad == 0 ? $"{_done.Count} PC prêt(s)" : $"{bad} PC à revoir sur {_done.Count}", bad > 0);
+        }
     }
 
     static async Task<string> HashAsync(string file) { using var s = File.OpenRead(file); return Convert.ToHexString(await SHA256.HashDataAsync(s)); }

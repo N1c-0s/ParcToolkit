@@ -207,6 +207,29 @@ public sealed class Poste : INotifyPropertyChanged
     }
     public static event Action? CheckedChanged;
 
+    // ---------------------------------------------------------------- Action en cours, ou tout juste finie. Jamais enregistré.
+    /// <summary>Vide, wait, busy, puis ok, warn, err, ou off (testé, éteint).</summary>
+    [JsonIgnore] public string Run { get; private set; } = "";
+    [JsonIgnore] public string RunTitle { get; private set; } = "";
+    [JsonIgnore] public string RunDetail { get; private set; } = "";
+    [JsonIgnore] public DateTime RunFrom { get; private set; }
+    [JsonIgnore] public bool RunWake { get; private set; }
+    bool _runIsState;
+    /// <summary>Après un test, la liste montre directement l'état du poste.</summary>
+    [JsonIgnore] public string RunMark => _runIsState && Run is not ("wait" or "busy") ? "" : Run;
+    [JsonIgnore] public string RunText => Run switch { "wait" => "En attente", "busy" => (RunWake ? "Démarrage attendu, " : "En cours, ") + Views.Motion.Span(DateTime.Now - RunFrom), "ok" => "Fait", "warn" => "À voir", "err" => "Échec", _ => "" };
+    [JsonIgnore] public string RunTip => RunTitle + (RunDetail.Length > 0 ? " : " + RunDetail : "");
+
+    /// <param name="isState">Le résultat est l'état du poste lui-même (test de connexion).</param>
+    public void SetRun(string run, string title = "", string detail = "", bool wake = false, bool isState = false)
+    {
+        if (run == "busy" && (Run != "busy" || RunTitle != title)) RunFrom = DateTime.Now;
+        (Run, RunTitle, RunDetail, RunWake, _runIsState) = (run, title, detail, wake, isState);
+        Changed();
+    }
+    /// <summary>Une seconde de plus : seul le texte change.</summary>
+    public void RunTick() => PropertyChanged?.Invoke(this, new(nameof(RunText)));
+
     // ---------------------------------------------------------------- Ce que la liste affiche
     IEnumerable<Alert> Urgent => (Server?.Alerts() ?? DailyAlerts).OrderBy(a => a.Kind == "error" ? 0 : 1);
     /// <summary>err : à réparer, warn : à voir, ok : prêt, none : non testé ou injoignable, off : éteint.</summary>

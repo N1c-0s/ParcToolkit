@@ -38,9 +38,15 @@ public partial class MainWindow : Window
     public event Action<Poste>? PosteChanged;
     public event Action? NetworkChanged;
 
+    readonly Notifier _notifier;
+
     public MainWindow()
     {
         InitializeComponent();
+        _notifier = new Notifier(this);
+        Activated += (_, _) => { if (_cts == null) Taskbar.ProgressState = System.Windows.Shell.TaskbarItemProgressState.None; };
+        _second.Tick += (_, _) => Second();
+        _fade.Tick += (_, _) => { _fade.Stop(); foreach (var p in Store.Postes.Where(p => p.Run is "ok" or "warn" or "off")) p.SetRun(""); };
         var v = Assembly.GetExecutingAssembly().GetName().Version;
         Logo.Source = Art.Logo;
         VersionText.Text = $"Version {v?.ToString(3)}" + (App.Demo ? " · démo" : "");
@@ -92,6 +98,7 @@ public partial class MainWindow : Window
             Store.SaveParc();
             Store.SaveNetwork();
         };
+        if (App.Trial) Loaded += async (_, _) => await TrialAsync(App.TrialFile!);
         if (App.CaptureDir != null) Loaded += async (_, _) => await CaptureAsync(App.CaptureDir);
     }
 
@@ -163,6 +170,8 @@ public partial class MainWindow : Window
 
     void SearchBox_KeyDown(object sender, KeyEventArgs e) { if (e.Key == Key.Enter) Search(); }
 
+    public void ClearSearch() => SearchBox.Text = "";
+
     void Search()
     {
         var q = SearchBox.Text.Trim();
@@ -214,8 +223,85 @@ public partial class MainWindow : Window
 
     /// <summary>Fin d'une action : les listes peuvent se retrier.</summary>
     public event Action? Finished;
+
+    // ---------------------------------------------------------------- Avancement
+    readonly DispatcherTimer _second = new() { Interval = TimeSpan.FromSeconds(1) }, _fade = new() { Interval = TimeSpan.FromSeconds(10) };
+    DateTime _since, _batchSince;
+    string _busyTitle = "", _busyStep = "";
+    /// <summary>Part faite, de 0 à 1 ; null si l'action ne permet pas de la connaître : pas de faux pourcentage.</summary>
+    double? _part;
+    int _batch;
+
+    /// <summary>Plusieurs actions enchaînées comptent pour une : une seule notification, et « Refaire » garde la première.</summary>
+    public IDisposable Batch() { if (_batch++ == 0) _batchSince = DateTime.Now; return new EndBatch(this); }
+    sealed class EndBatch : IDisposable
+    {
+        MainWindow? _w;
+        public EndBatch(MainWindow w) => _w = w;
+        public void Dispose() { if (_w is not { } w) return; _w = null; w._batch--; if (w._batch > 0) return; w._since = w._batchSince; w.Settle(); }
+    }
+
+    void Step(string title, string step, double? part)
+    {
+        (_busyTitle, _busyStep, _part) = (title, step, part);
+        BusyBar.Visibility = part != null ? Visibility.Visible : Visibility.Collapsed;
+        BusyBar.Value = 100 * (part ?? 0);
+        Taskbar.ProgressState = part == null ? System.Windows.Shell.TaskbarItemProgressState.Indeterminate : System.Windows.Shell.TaskbarItemProgressState.Normal;
+        Taskbar.ProgressValue = part ?? 0;
+        ShowBusy();
+    }
+
+    void ShowBusy() => BusyText.Text = _busyTitle + (_busyStep.Length > 0 ? " : " + _busyStep + ", " : ", ") + Motion.Span(DateTime.Now - _since);
+
+    void Second() { if (_cts != null) ShowBusy(); foreach (var p in Store.Postes) if (p.Run == "busy") p.RunTick(); }
+
+    /// <summary>« 3 sur 10 » ou « 3 / 10 » en tête d'un texte d'avancement.</summary>
+    static double? PartOf(string s) => System.Text.RegularExpressions.Regex.Match(s, @"^(\d+)[^\d]{1,20}(\d+)$") is { Success: true } m && double.Parse(m.Groups[2].Value) is > 0 and var n ? Math.Min(1, double.Parse(m.Groups[1].Value) / n) : null;
+
+    /// <summary>Les réussites s'effacent après quelques secondes ; les échecs restent jusqu'à l'action suivante.</summary>
+    void Settle() { if (_batch > 0) return; _fade.Stop(); _fade.Start(); }
+
+    void ClearRuns() { _fade.Stop(); foreach (var p in Store.Postes.Where(p => p.Run.Length > 0)) p.SetRun(""); }
+
+    /// <summary>Prévient si l'application n'est pas devant. Verrouillée : ni nom de poste ni détail.</summary>
+    public void Notify(string title, string text, bool failed)
+    {
+        if (_batch > 0 || Application.Current.Windows.OfType<Window>().Any(w => w.IsActive)) return;
+        if (failed) { Taskbar.ProgressState = System.Windows.Shell.TaskbarItemProgressState.Error; Taskbar.ProgressValue = 1; }
+        if (Store.Settings.Notify && DateTime.Now - _since > TimeSpan.FromSeconds(3)) _notifier.Show("Parc Toolkit", Locked ? "Une action est terminée." : $"{title} : {text}");
+    }
+
+    (string Title, List<string> Names, Func<IReadOnlyList<string>, Task> Run)? _retry;
+    void SetRetry((string Title, List<string> Names, Func<IReadOnlyList<string>, Task> Run)? r)
+    {
+        _retry = r;
+        RetryButton.Visibility = r != null ? Visibility.Visible : Visibility.Collapsed;
+        RetryButton.Content = r?.Names.Count == 1 ? "Refaire sur l'échec" : $"Refaire sur les {r?.Names.Count} échecs";
+    }
+
+    async void Retry_Click(object sender, RoutedEventArgs e)
+    {
+        if (_retry is not { } r || _cts != null) return;
+        foreach (var p in Store.Postes) p.Checked = r.Names.Contains(p.Name, StringComparer.OrdinalIgnoreCase);
+        ShowPage("Parc");
+        if (ConfirmDialog.Ask(this, "Refaire : " + r.Title, "L'action est relancée avec les mêmes choix, seulement sur les postes en échec. Ils sont maintenant les seuls cochés.", r.Names, false) is not { } names) return;
+        await r.Run(names);
+    }
+
+    static string Summary(int ok, int warn, int err, int stopped) => string.Join(", ", new[] { (ok, "réussi(s)"), (warn, "à voir"), (err, "échec(s)"), (stopped, "arrêté(s)") }.Where(x => x.Item1 > 0).Select(x => $"{x.Item1} {(x.Item1 == 1 ? x.Item2.Replace("(s)", "") : x.Item2.Replace("(s)", "s"))}"));
+
     void Busy(bool on)
     {
+        if (on) { if (_batch == 0 || !_second.IsEnabled) _since = DateTime.Now; _second.Start(); RetryButton.Visibility = Visibility.Collapsed; }
+        else
+        {
+            _second.Stop();
+            BusyBar.Visibility = Visibility.Collapsed;
+            Taskbar.ProgressState = System.Windows.Shell.TaskbarItemProgressState.None;
+            if (_retry != null) RetryButton.Visibility = Visibility.Visible;
+        }
+        BusyMark.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        LogDot.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
         CancelButton.IsEnabled = on;
         CancelButton.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         if (!on) { BusyText.Text = ""; Finished?.Invoke(); }
@@ -240,10 +326,11 @@ public partial class MainWindow : Window
     /// <returns>true si l'action est allée au bout sans être arrêtée.</returns>
     public async Task<bool> RunAsync(string title, string engine, IReadOnlyList<string> computers, object args, bool record, int? throttle = null, IReadOnlyList<string>? files = null, int? minutes = null)
     {
-        if (App.Demo) { AddLog(LogLevel.Info, $"Démonstration : « {title} » n'est pas lancé."); return false; }
+        if (App.Demo && !App.Trial) { AddLog(LogLevel.Info, $"Démonstration : « {title} » n'est pas lancé."); return false; }
         if (_cts != null) { MessageBox.Show(this, "Une action est déjà en cours.", "Parc Toolkit"); return false; }
         if (computers.Count == 0) { MessageBox.Show(this, "Cochez au moins un poste dans la page Parc.", "Parc Toolkit"); return false; }
         Results.Clear();
+        if (_batch == 0) SetRetry(null);
         var complete = false;
         var psexec = "";
         if (engine is not ("Get-AdComputers" or "Test-Poste" or "Enable-WinRm" or "Disable-WinRm") && computers.Count(c => Store.Find(c)?.State == "WinRM fermé") is > 0 and var closed)
@@ -267,10 +354,21 @@ public partial class MainWindow : Window
         var done = 0;
         var pending = new HashSet<string>(computers, StringComparer.OrdinalIgnoreCase);
         var last = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        void Progress() => BusyText.Text = computers.Count == 1 ? title + "…" : $"{title} : {done} / {computers.Count}";
+        var isState = engine == "Test-Poste";
+        if (_batch == 0) ClearRuns(); else _fade.Stop();
+        foreach (var c in computers) Store.Find(c)?.SetRun("wait", title, "", false, isState);
+        void Progress() => Step(title, computers.Count == 1 ? "" : $"{done} sur {computers.Count}", computers.Count == 1 ? null : (double)done / computers.Count);
+        void End(string pc, string status, string details)
+        {
+            if (Store.Find(pc) is not { } p) return;
+            var run = status switch { "OK" => "ok", "ATTENTION" => "warn", _ => "err" };
+            if (isState && status != "ARRÊTÉE") (run, details) = p.State switch { "Prêt" => ("ok", "Prêt. Il répond par WinRM."), "WinRM fermé" => ("ok", "Prêt, par PsExec : WinRM est fermé sur ce poste."), "Hors ligne" => ("off", "Éteint ou hors du réseau : aucune réponse."), var x => ("warn", x) };
+            p.SetRun(run, title, details, false, isState);
+        }
         void Record(string pc, string status, string details)
         {
             Results[pc] = (status, details);
+            End(pc, status, details);
             if (record) Store.AddJournal(new JournalEntry { Time = DateTime.Now, Technician = Store.Settings.Technician, Computer = pc, Action = title, Status = status, Details = details });
         }
         Progress();
@@ -286,7 +384,8 @@ public partial class MainWindow : Window
                 if (Store.Find(l.Computer) is { } p) { p.Changed(); PosteChanged?.Invoke(p); }
                 return;
             }
-            if (l.Kind == "VIA") { _via.Add(l.Computer); AddLog(LogLevel.Info, "WinRM fermé : passage par PsExec…", l.Computer); return; }
+            if (l.Kind == "START") { Store.Find(l.Computer)?.SetRun("busy", title, "", false, isState); return; }
+            if (l.Kind == "VIA") { Store.Find(l.Computer)?.SetRun("busy", title, "WinRM fermé, passage par PsExec", false, isState); _via.Add(l.Computer); AddLog(LogLevel.Info, "WinRM fermé : passage par PsExec…", l.Computer); return; }
             if (l.Kind == "JSON") { OnJson(l.Computer, l.Text); return; }
             var level = l.Kind switch { "OK" => LogLevel.Ok, "ATTENTION" => LogLevel.Attention, "ERREUR" => LogLevel.Erreur, _ => LogLevel.Info };
             if (level != LogLevel.Info) last[l.Computer] = l.Text;
@@ -302,12 +401,23 @@ public partial class MainWindow : Window
             complete = !_cts.IsCancellationRequested;
             if (!complete) AddLog(LogLevel.Attention, "Arrêté ici. Une commande déjà reçue par un poste peut s'y terminer.");
         }
-        catch (Exception ex) { AddLog(LogLevel.Erreur, ex.Message); }
+        catch (Exception ex)
+        {
+            AddLog(LogLevel.Erreur, ex.Message);
+            foreach (var pc in computers.Where(c => !Results.ContainsKey(c))) End(pc, "ARRÊTÉE", ex.Message);
+        }
         finally
         {
             _cts.Dispose();
             _cts = null;
+            var failed = isState ? new List<string>() : Results.Where(r => r.Key != "-" && r.Value.Status is "ERREUR" or "ARRÊTÉE" && Store.Find(r.Key) != null).Select(r => r.Key).ToList();
+            if (_batch == 0) SetRetry(failed.Count > 0 ? (title, failed, names => RunAsync(title, engine, names, args, record, throttle, files, minutes)) : null);
             Busy(false);
+            Settle();
+            int N(string s) => Results.Count(r => r.Value.Status == s);
+            var sum = isState ? $"{computers.Count(c => Store.Find(c)?.State is "Prêt" or "WinRM fermé")} prêt(s) sur {computers.Count}" : Summary(N("OK"), N("ATTENTION"), N("ERREUR"), N("ARRÊTÉE"));
+            if (computers.Count > 1) AddLog(N("ERREUR") + N("ARRÊTÉE") > 0 && !isState ? LogLevel.Attention : LogLevel.Ok, $"{title}, terminé : {sum}.");
+            Notify(title, computers.Count > 1 ? sum : (computers[0] == "-" ? "" : computers[0] + ", ") + (Results.Values.FirstOrDefault().Status switch { "OK" => "terminé", "ATTENTION" => "terminé, à voir", _ => "échec" }), failed.Count > 0);
             try { Store.SaveParc(); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { AddLog(LogLevel.Erreur, "Fiches non enregistrées : " + ex.Message); }
         }
         return complete;
@@ -321,12 +431,13 @@ public partial class MainWindow : Window
         if (_cts != null) { MessageBox.Show(this, "Une action est déjà en cours.", "Parc Toolkit"); return false; }
         _cts = new CancellationTokenSource();
         Busy(true);
-        BusyText.Text = title + "…";
+        if (_batch == 0) SetRetry(null);
+        Step(title, "", null);
         AddLog(LogLevel.Info, "▶ " + title);
         string status, details;
         try
         {
-            (status, details) = await work(new Progress<string>(p => { if (_cts != null) BusyText.Text = $"{title} : {p}"; }), _cts.Token);
+            (status, details) = await work(new Progress<string>(p => { if (_cts != null) Step(title, p, PartOf(p)); }), _cts.Token);
             if (_cts.IsCancellationRequested) status = "ARRÊTÉE";
             Store.Network.Refresh();
             Store.SaveNetwork();
@@ -336,6 +447,7 @@ public partial class MainWindow : Window
         AddLog(status switch { "OK" => LogLevel.Ok, "ERREUR" => LogLevel.Erreur, _ => LogLevel.Attention }, details);
         if (record) Store.AddJournal(new JournalEntry { Time = DateTime.Now, Technician = Store.Settings.Technician, Computer = "Réseau", Action = title, Status = status, Details = details });
         NetworkChanged?.Invoke();
+        Notify(title, details, status == "ERREUR");
         return status != "ARRÊTÉE";
     }
 
@@ -459,7 +571,7 @@ public partial class MainWindow : Window
         try { using var s = File.OpenRead(o.Files[0]); hash = Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(s)); }
         catch (IOException ex) { AddLog(LogLevel.Erreur, ex.Message); return; }
         if (await RunAsync("Installer " + main, "Install-Package", names, new { Folder = @"%SystemRoot%\@@DOSSIER@@", File = main, o.Arguments, Sha256 = hash }, true, 4, o.Files) && o.Refresh)
-            await RunAsync("Inventaire", "Get-Inventory", names, new { }, false);
+            using (Batch()) await RunAsync("Inventaire", "Get-Inventory", names, new { }, false);
     }
 
     /// <summary>Installe AnyDesk s'il manque, et règle le mot de passe d'accès sans accord de l'utilisateur.</summary>
@@ -481,7 +593,7 @@ public partial class MainWindow : Window
         if (extra == null) return;
         if (ConfirmDialog.Ask(this, "Désinstaller " + software, (version.Length > 0 ? $"Version {version}. " : "Toutes les versions de ce programme. ") + "Il sera retiré pour tous les utilisateurs du poste, sans fenêtre ni avertissement. S'il est ouvert, il peut se fermer.", postes.ToList(), true) is not { } names) return;
         if (await RunAsync("Désinstaller " + software, "Uninstall-Software", names, new { Name = software, Version = version, Arguments = extra.Trim() }, true, 6))
-            await RunAsync("Inventaire", "Get-Inventory", names, new { }, false);
+            using (Batch()) await RunAsync("Inventaire", "Get-Inventory", names, new { }, false);
     }
 
     public async Task SetRemoteDesktopAsync(IReadOnlyList<Poste> l, bool enable)
@@ -493,7 +605,7 @@ public partial class MainWindow : Window
             ? $"Le Bureau à distance sera activé, avec authentification avant l'ouverture de session, et réservé à {string.Join(", ", addr)}.\nAvec ESET Endpoint Security, il faut aussi une règle ESET : entrant, TCP 3389, depuis cette adresse."
             : "Plus personne ne pourra ouvrir de Bureau à distance sur ces postes, y compris un utilisateur qui s'en sert de l'extérieur.";
         if (ConfirmDialog.Ask(this, title, effect, l.Select(p => p.Name).ToList(), !enable) is not { } names) return;
-        if (await RunAsync(title, "Set-RemoteDesktop", names, new { Enable = enable, Addresses = addr }, true)) await RunAsync("Test de connexion", "Test-Poste", names, new { }, false, 24);
+        if (await RunAsync(title, "Set-RemoteDesktop", names, new { Enable = enable, Addresses = addr }, true)) using (Batch()) await RunAsync("Test de connexion", "Test-Poste", names, new { }, false, 24);
     }
 
     /// <summary>Allume des postes par le réseau, par groupes de cinq, puis attend qu'ils répondent.</summary>
@@ -505,13 +617,29 @@ public partial class MainWindow : Window
         var known = l.Except(unknown).ToList();
         if (known.Count == 0) { MessageBox.Show(this, "L'adresse MAC de ces postes n'est pas connue.\n\nFaites un inventaire quand ils sont allumés : l'application s'en souviendra.", "Réveiller", MessageBoxButton.OK, MessageBoxImage.Information); return; }
         if (ConfirmDialog.Ask(this, "Réveiller", "Un signal d'allumage est envoyé par le réseau. Sans danger : un PC déjà allumé l'ignore.\nMarche sur les PC branchés par câble et réglés pour cela (Maintenance, « Autoriser le réveil par le réseau »), pas en Wi-Fi." + (known.Count > 5 ? "\nPar groupes de 5, pour ne pas tout démarrer d'un coup." : ""), known.Select(p => p.Name).ToList(), false) is not { } names) return;
+        if (App.Demo) { AddLog(LogLevel.Info, "Démonstration : aucun signal n'est envoyé."); return; }
+        if (_cts != null) { MessageBox.Show(this, "Une action est déjà en cours.", "Parc Toolkit"); return; }
         var targets = known.Where(p => names.Contains(p.Name)).ToList();
+        ClearRuns(); SetRetry(null);
+        int woke;
+        using (Batch())
+        {
+            try { woke = await WakeAsync(targets, names); }
+            finally { foreach (var p in targets.Where(p => p.RunWake && p.Run is "wait" or "busy")) p.SetRun("err", "Réveil de " + p.Name, "Réveil arrêté.", true); }
+        }
+        Notify("Réveil", targets.Count == 1 ? targets[0].Name + (woke == 1 ? " est allumé" : " n'a pas répondu") : $"{woke} poste(s) allumé(s) sur {targets.Count}", woke < targets.Count);
+    }
+
+    async Task<int> WakeAsync(List<Poste> targets, List<string> names)
+    {
+        foreach (var p in targets) p.SetRun("wait", "Réveil de " + p.Name, "", true);
         var mine = WakePlan.MyNets();
         var hosts = Store.Postes.Select(p => new WakeHost(p.Name, p.Ip, p.State switch { "Prêt" => 2, "WinRM fermé" => 1, _ => 0 }, p.Inventory?.Laptop == true)).ToList();
         var sent = new List<Poste>();
         void Note(Poste p, string status, string text)
         {
             AddLog(status == "OK" ? LogLevel.Ok : status == "ERREUR" ? LogLevel.Erreur : LogLevel.Attention, text, p.Name);
+            p.SetRun(status == "OK" ? "ok" : "err", "Réveil de " + p.Name, text, true);
             Store.AddJournal(new JournalEntry { Time = DateTime.Now, Technician = Store.Settings.Technician, Computer = p.Name, Action = "Réveiller", Status = status, Details = text });
         }
         foreach (var group in targets.Chunk(5))
@@ -522,24 +650,26 @@ public partial class MainWindow : Window
                 var relays = net.Key.Length == 0 ? new List<string> { Environment.MachineName } : WakePlan.Relays(net.First().Ip, hosts, names).Take(3).ToList();
                 if (relays.Count == 0) { foreach (var p in net) Note(p, "ERREUR", $"Aucun poste allumé connu dans son réseau ({net.Key}.x) pour envoyer le signal. Testez la connexion d'un PC de ce réseau, puis réessayez."); continue; }
                 var macs = net.SelectMany(Store.MacsOf).Distinct().ToList();
+                foreach (var p in net) p.SetRun("busy", "Réveil de " + p.Name, "Envoi du signal", true);
                 var ok = false;
                 foreach (var relay in relays)
                 {
-                    if (!await RunAsync("Signal de réveil", "Send-Wake", new[] { relay }, new { Macs = macs }, false)) return;
+                    if (!await RunAsync("Signal de réveil", "Send-Wake", new[] { relay }, new { Macs = macs }, false)) return 0;
                     if (ok = Results.TryGetValue(relay, out var res) && res.Status is "OK" or "ATTENTION") break;
                 }
-                if (ok) sent.AddRange(net); else foreach (var p in net) Note(p, "ERREUR", "Le signal n'a pas pu être envoyé.");
+                if (ok) { sent.AddRange(net); foreach (var p in net) p.SetRun("busy", "Réveil de " + p.Name, "Signal envoyé, on attend qu'il démarre", true); }
+                else foreach (var p in net) Note(p, "ERREUR", "Le signal n'a pas pu être envoyé.");
             }
             if (group.Length == 5 && sent.Count < targets.Count) await Task.Delay(TimeSpan.FromSeconds(10));
         }
-        if (sent.Count == 0) return;
+        if (sent.Count == 0) return 0;
         var up = new HashSet<Poste>();
         var end = DateTime.Now.AddMinutes(4);
         var finished = await RunLocalAsync("Attente du démarrage", async (progress, ct) =>
         {
             while (up.Count < sent.Count && DateTime.Now < end && !ct.IsCancellationRequested)
             {
-                progress.Report($"{up.Count} allumé(s) sur {sent.Count}");
+                progress.Report($"{up.Count} sur {sent.Count}");
                 await Parallel.ForEachAsync(sent.Where(p => !up.Contains(p)).ToList(), new ParallelOptions { MaxDegreeOfParallelism = 16 }, async (p, _) =>
                 {
                     var ok = false;
@@ -547,7 +677,7 @@ public partial class MainWindow : Window
                     catch (System.Net.NetworkInformation.PingException) { }
                     // Beaucoup de pare-feu refusent le ping : un partage de fichiers ouvert suffit.
                     if (!ok) ok = await AdminShare.ReachableAsync(p.Name, CancellationToken.None);
-                    if (ok) lock (up) up.Add(p);
+                    if (ok) { lock (up) up.Add(p); await Dispatcher.InvokeAsync(() => p.SetRun("ok", "Réveil de " + p.Name, "Allumé, il répond.", true)); }
                 });
                 if (up.Count < sent.Count) try { await Task.Delay(8000, ct); } catch (TaskCanceledException) { }
             }
@@ -556,6 +686,7 @@ public partial class MainWindow : Window
         foreach (var p in up) Note(p, "OK", "Allumé.");
         foreach (var p in sent.Except(up)) Note(p, "ATTENTION", finished ? "Pas de réponse après 4 minutes. À vérifier : câble branché, réveil permis dans le BIOS, réglage « Autoriser le réveil par le réseau »." : "Attente arrêtée avant sa réponse.");
         if (up.Count > 0 && finished) await RunAsync("Test de connexion", "Test-Poste", up.Select(p => p.Name).ToList(), new { }, false, 24);
+        return up.Count;
     }
 
     /// <summary>Copie de fichiers vers plusieurs postes, par C$ : WinRM n'est pas nécessaire.</summary>
@@ -593,6 +724,19 @@ public partial class MainWindow : Window
         if (d.Web.Length == 0) d.Web = await WebAccess.ProbeAsync(d.Ip);
         if (d.Web.Length == 0) { AddLog(LogLevel.Attention, $"Pas de page web : ni le port 80 ni le 443 ne répondent sur {d.Ip}.", d.Label); return; }
         Ui.Open($"{d.Web}://{ip}/");
+    }
+
+    /// <summary>Ouvre un outil de Windows vers un poste.</summary>
+    public void Launch(string exe, params string[] args)
+    {
+        if (App.Demo) { AddLog(LogLevel.Info, $"Démonstration : ouvrirait {exe} {string.Join(" ", args)}"); return; }
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo(exe) { UseShellExecute = false };
+            foreach (var a in args) psi.ArgumentList.Add(a);
+            System.Diagnostics.Process.Start(psi);
+        }
+        catch (Exception ex) { AddLog(LogLevel.Erreur, ex.Message); }
     }
 
     public void NotifyNetwork() { Store.Network.Refresh(); Store.SaveNetwork(); NetworkChanged?.Invoke(); }
@@ -770,6 +914,67 @@ public partial class MainWindow : Window
         ShowPage("Nouveau PC"); await Shot("30-nouveau-pc");
         ((SetupPage)_pages["Nouveau PC"]).ShowDemoResults(); await Shot("31-nouveau-pc-bilan");
         PasswordDialog.Preview(this, Path.Combine(dir, "32-mot-de-passe.png"));
+        // Avancement : états fictifs, comme pendant une action.
+        ShowPage("Parc");
+        var row = Store.Postes.OrderBy(p => p.LevelRank).ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase).Take(9).ToArray();
+        for (var i = 0; i < row.Length; i++) row[i].SetRun(new[] { "ok", "busy", "warn", "busy", "err", "ok", "busy", "wait", "wait" }[i], "Inventaire");
+        Busy(true); Step("Inventaire", "4 sur 9", 4 / 9.0);
+        SetRetry(("Inventaire", new List<string> { "a", "b", "c" }, _ => Task.CompletedTask));
+        await Task.Delay(2100); await Shot("33-parc-action");
+        Busy(false); await Shot("34-parc-echecs"); SetRetry(null);
+        foreach (var p in Store.Postes) p.SetRun("");
+        var one = Store.Find("PC-COMPTA-04")!;
+        OpenFiche(one);
+        one.SetRun("busy", "Test de connexion", "WinRM fermé, passage par PsExec", false, true); await Shot("35-fiche-connexion");
+        one.SetRun("ok", "Test de connexion", "Prêt, par PsExec : WinRM est fermé sur ce poste.", false, true); await Shot("36-fiche-resultat");
+        one.SetRun("busy", "Réveil de PC-COMPTA-04", "Signal envoyé, on attend qu'il démarre", true); await Shot("37-fiche-reveil");
+        one.SetRun("");
+        SearchBox.Text = "COMPAT"; ShowPage("Parc"); await Shot("38-recherche-vide"); SearchBox.Text = "";
+        Empty.Preview(Path.Combine(dir, "39-pages-vides.png"));
+        PosteMenu.Preview(this, new[] { one }, Path.Combine(dir, "40-clic-droit.png"));
         Application.Current.Shutdown();
+    }
+
+    // ---------------------------------------------------------------- Essai réel de l'enchaînement (compilation automatique)
+    /// <summary>Lance de vraies actions sans effet sur ce PC et sur un poste qui n'existe pas, et contrôle ce que l'écran en dit.</summary>
+    async Task TrialAsync(string file)
+    {
+        var o = new List<string>();
+        void Check(string name, bool ok, object? got = null) => o.Add($"{(ok ? "OK   " : "ECHEC")} {name}{(ok ? "" : " -> " + got)}");
+        var me = Store.GetOrAdd(Environment.MachineName);
+        var no = Store.GetOrAdd("PTK-ABSENT");
+        var seen = new HashSet<string>();
+        me.PropertyChanged += (_, _) => seen.Add("moi " + me.Run);
+        no.PropertyChanged += (_, _) => seen.Add("absent " + no.Run);
+        try
+        {
+            var names = new[] { me.Name, no.Name };
+            var job = RunAsync("Vider le cache DNS", "Clear-DnsCache", names, new { }, false, 1);
+            Check("en attente dès le départ", me.Run == "wait" && no.Run == "wait", me.Run + no.Run);
+            Check("bandeau : barre et repère visibles", BusyBar.Visibility == Visibility.Visible && BusyMark.Visibility == Visibility.Visible);
+            await job;
+            Check("chaque poste passe par en attente, en cours, fini", new[] { "moi busy", "moi ok", "absent busy", "absent err" }.All(seen.Contains), string.Join(", ", seen));
+            Check("résultats justes", Results[me.Name].Status == "OK" && Results[no.Name].Status == "ERREUR", string.Join(", ", Results));
+            Check("Refaire propose le seul échec", _retry is { } r && r.Names.SequenceEqual(new[] { no.Name }) && RetryButton.Visibility == Visibility.Visible, _retry?.Names.Count);
+            Check("bandeau revenu au calme", BusyBar.Visibility == Visibility.Collapsed && BusyMark.Visibility == Visibility.Collapsed && !_second.IsEnabled);
+            Check("bilan écrit", _log.Any(l => l.Text.Contains("1 réussi, 1 échec")), _log[^1].Text);
+            seen.Clear();
+            await _retry!.Value.Run(new[] { no.Name });
+            Check("Refaire relance la même action sur l'échec seulement", seen.Contains("absent busy") && !seen.Contains("moi busy") && no.Run == "err", string.Join(", ", seen));
+            using (Batch()) await RunAsync("Inventaire", "Get-Inventory", new[] { me.Name }, new { }, false);
+            Check("une suite garde « Refaire » de la première action", _retry?.Names.Count == 1 && me.Run == "ok" && me.Inventory != null, me.Run);
+            await RunAsync("Test de connexion", "Test-Poste", names, new { }, false);
+            Check("test : la liste montre l'état, pas un repère", no.RunMark == "" && no.Run.Length > 0 && _retry == null, no.Run + " " + no.State);
+            var stop = RunAsync("Essai d'arrêt", "Clear-DnsCache", new[] { no.Name }, new { }, false);
+            await Task.Delay(1500); _cts?.Cancel(); await stop;
+            Check("arrêt : le poste n'est pas laissé en cours", no.Run == "err" && _cts == null, no.Run);
+            await Task.Delay(11000);
+            Check("les réussites s'effacent, l'échec reste", me.Run == "" && no.Run == "err", me.Run + " " + no.Run);
+            o.Add("      info : notification acceptée par Windows : " + _notifier.Show("Parc Toolkit", "Essai de notification"));
+            Lock(); Check("verrouillé pendant une action : rien ne casse", Locked); Unlock();
+        }
+        catch (Exception ex) { o.Add("ECHEC exception : " + ex); }
+        File.WriteAllLines(file, o);
+        Application.Current.Shutdown(o.Any(l => l.StartsWith("ECHEC")) ? 1 : 0);
     }
 }

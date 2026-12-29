@@ -80,7 +80,9 @@ public sealed class JournalPage : UserControl
         var root = new DockPanel();
         DockPanel.SetDock(top, Dock.Top);
         root.Children.Add(top);
-        root.Children.Add(grid);
+        root.Children.Add(Empty.Over(grid, () => main.Store.Journal.Count == 0
+            ? Empty.Page("log", "Le journal est vide", "Chaque action que vous lancez s'inscrira ici, avec sa date et son résultat.", ("Aller au parc", () => main.ShowPage("Parc")))
+            : Empty.Page("search", "Rien dans le journal pour ce filtre", "Essayez un nom de poste, une action, ou « ERREUR ».", ("Effacer le filtre", () => filter.Text = ""))));
         Content = root;
     }
 }
@@ -103,6 +105,8 @@ public sealed class SettingsPage : UserControl
         var lockMin = Field("Verrouillage", "Verrouiller après ce nombre de minutes sans clavier ni souris sur ce PC, de 1 à 240 ; 0 pour ne jamais verrouiller tout seul. On déverrouille avec le code PIN, l'empreinte ou le mot de passe Windows.", s.LockMinutes.ToString());
         var lockStart = new CheckBox { Content = "Demander aussi à l'ouverture de l'application", IsChecked = s.LockAtStart, Margin = new Thickness(0, 6, 0, 0) };
         ((StackPanel)lockMin.Parent).Children.Add(lockStart);
+        var notify = new CheckBox { Content = "Prévenir par une notification Windows", IsChecked = s.Notify, Margin = new Thickness(0, 6, 0, 0) };
+        root.Children.Add(Ui.Card(Ui.Stack(4, Ui.H2("Fin d'une action"), Ui.Small("Seulement pour une action que vous avez lancée, et si l'application est derrière une autre fenêtre. Aucune alerte automatique."), notify), margin: new Thickness(0, 10, 0, 0)));
         var addr = Field("Adresses d'administration", "Seules ces adresses pourront joindre WinRM sur les postes activés par PsExec (IP ou réseau, ex. 192.168.1.50, 192.168.10.0/24). Donnez une adresse FIXE à ce PC : si elle change, les postes ne répondront plus. Vide : pas de restriction.", s.AdminAddresses ?? "");
         var ou = Field("Limiter à une OU", "Facultatif. Exemple : OU=Postes,DC=entreprise,DC=local", s.SearchBase);
         var thr = Field("Postes traités en même temps", "De 1 à 32.", s.Throttle.ToString());
@@ -116,7 +120,7 @@ public sealed class SettingsPage : UserControl
             if (!int.TryParse(thr.Text, out var n) || n is < 1 or > 32) { MessageBox.Show(main, "Postes en même temps : un nombre entre 1 et 32.", "Parc Toolkit"); return; }
             s.Technician = tech.Text.Trim(); s.AdminAddresses = addr.Text.Trim(); s.SearchBase = ou.Text.Trim(); s.Throttle = n; s.PsExecPath = psx.Text.Trim().Trim('"'); s.AnyDeskPath = ad.Text.Trim().Trim('"'); s.NmapPath = nm.Text.Trim().Trim('"');
             s.PrinterCommunity = SavedSwitch.Protect(pc.Text.Trim());
-            s.LockMinutes = lm; s.LockAtStart = lockStart.IsChecked == true;
+            s.LockMinutes = lm; s.LockAtStart = lockStart.IsChecked == true; s.Notify = notify.IsChecked == true;
             main.Store.SaveSettings();
             main.AddLog(LogLevel.Ok, "Réglages enregistrés.");
         }, "Primary");

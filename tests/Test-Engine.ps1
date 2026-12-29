@@ -241,6 +241,9 @@ if ($ready) {
     Remove-AnyDesk
 } else { Write-Host 'IGNORÉ AnyDesk réel : téléchargement impossible' }
 
+$l = Run 'Clear-DnsCache' @{} $false @($me, 'ptk-absent-1', 'ptk-absent-2')
+Check 'chaque poste annonce son début, une fois et avant le reste' $l { $ok = $true; foreach ($c in $me, 'ptk-absent-1', 'ptk-absent-2') { $x = @($l | Where-Object { $_ -like "PTK|$c|*" }); $ok = $ok -and $x[0] -eq "PTK|$c|START|" -and @($x -like '*|START|').Count -eq 1 -and $x[-1] -like '*|DONE|*' }; $ok }
+
 # 0.8 : réveil, veille, fichier qui accompagne un installateur
 foreach ($remote in $false, $true) {
     $w = if ($remote) { 'WinRM' } else { 'local' }

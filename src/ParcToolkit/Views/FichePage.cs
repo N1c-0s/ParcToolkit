@@ -48,12 +48,17 @@ public sealed class FichePage : UserControl
         Build();
     }
 
+    /// <summary>Gardée d'une reconstruction à l'autre : la fiche se redessine à chaque lecture.</summary>
+    readonly ActivityStrip _activity = new();
+
     public void Show(NetDevice d) { _d = d; Build(); }
 
     public void Show(Poste p) { _d = null; if (_p != p) { _p = p; _tab = 0; _services = new(); _processes = new(); _updates = new(); _users.Clear(); _user = 0; } Build(); }
 
     void Build()
     {
+        (_activity.Parent as Panel)?.Children.Remove(_activity);
+        _activity.Follow(_d == null ? _p : null);
         if (_d is { } dev) { BuildDevice(dev); return; }
         if (_p is not { } p)
         {
@@ -122,7 +127,7 @@ public sealed class FichePage : UserControl
         Tab("Historique", () => History(p));
         tabs.SelectedIndex = _tab;
         tabs.SelectionChanged += (_, e) => { if (e.OriginalSource == tabs) _tab = tabs.SelectedIndex; };
-        Content = Layout("Parc", card, tabs);
+        Content = Layout("Parc", new StackPanel { Children = { card, _activity } }, tabs);
     }
 
     /// <summary>Lien de retour à la hauteur de la recherche, puis la carte d'identité et le contenu.</summary>
@@ -136,17 +141,7 @@ public sealed class FichePage : UserControl
         return root;
     }
 
-    void Launch(string exe, params string[] args)
-    {
-        if (App.Demo) return;
-        try
-        {
-            var psi = new ProcessStartInfo(exe) { UseShellExecute = false };
-            foreach (var a in args) psi.ArgumentList.Add(a);
-            Process.Start(psi);
-        }
-        catch (Exception ex) { _main.AddLog(LogLevel.Erreur, ex.Message); }
-    }
+    void Launch(string exe, params string[] args) => _main.Launch(exe, args);
 
     internal static Panel AddCard(Panel wrap, string title, (string, string?)[] rows)
     {

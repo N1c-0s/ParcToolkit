@@ -11,12 +11,18 @@ public partial class App : Application
     /// <summary>--capture dossier : enregistre une image de chaque page puis quitte (contrôle automatique).</summary>
     public static string? CaptureDir { get; private set; }
 
+    /// <summary>--essai fichier : données fictives, mais vraies actions sans effet, pour le contrôle automatique.</summary>
+    public static bool Trial => TrialFile != null;
+    public static string? TrialFile { get; private set; }
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
         var i = Array.IndexOf(e.Args, "--capture");
         if (i >= 0 && i + 1 < e.Args.Length) CaptureDir = e.Args[i + 1];
-        Demo = CaptureDir != null || e.Args.Contains("--demo");
+        var t = Array.IndexOf(e.Args, "--essai");
+        if (t >= 0 && t + 1 < e.Args.Length) TrialFile = e.Args[t + 1];
+        Demo = CaptureDir != null || Trial || e.Args.Contains("--demo");
         DispatcherUnhandledException += (_, x) =>
         {
             x.Handled = true;

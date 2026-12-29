@@ -21,6 +21,7 @@ public sealed class UsersPage : UserControl
     readonly DataGrid _grid = Ui.Named(new DataGrid { SelectionMode = DataGridSelectionMode.Single, RowHeight = 36, RowStyle = (Style)Application.Current.FindResource("PosteRow") }, "Utilisateurs");
     readonly StackPanel _detail = new();
     readonly TextBlock _note = Ui.Small("");
+    FrameworkElement? _side;
     string _level = "", _read = "";
 
     static readonly (string Level, string Label, string Color)[] Levels = { ("err", "verrouillés ou expirés", "#C8372D"), ("warn", "mot de passe à changer", "#E39A1F"), ("ok", "actifs", "#2B8A5B"), ("off", "désactivés", "#A9B7C6") };
@@ -55,7 +56,10 @@ public sealed class UsersPage : UserControl
         var side = Ui.Scroll(_detail); side.Width = 366; side.Margin = new Thickness(14, 0, 0, 0);
         var root = new DockPanel();
         DockPanel.SetDock(top, Dock.Top); DockPanel.SetDock(side, Dock.Right);
-        root.Children.Add(top); root.Children.Add(side); root.Children.Add(_grid);
+        root.Children.Add(top); root.Children.Add(side); root.Children.Add(Empty.Over(_grid, () => _users.Count == 0
+            ? Empty.Page("users", "La liste n'est pas encore lue", "Vous verrez les comptes verrouillés et les mots de passe qui expirent. La liste n'est jamais enregistrée sur ce PC.", ("Lire l'Active Directory", async () => await main.RunAsync("Lecture des utilisateurs", "Get-AdUsers", new[] { "-" }, new { }, false)))
+            : Empty.Page("search", "Aucun utilisateur trouvé", "Essayez un nom, un identifiant, un service ou un nom de poste.", ("Tout afficher", () => { _level = ""; _filter.Text = ""; Refresh(); }))));
+        _side = side;
         Content = root;
         if (App.Demo) { Load(DemoData.Users()); Select("c.leroy"); } else { Refresh(); Detail(); }
     }
@@ -108,6 +112,7 @@ public sealed class UsersPage : UserControl
     void Detail()
     {
         _detail.Children.Clear();
+        if (_side != null) _side.Visibility = _users.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         if (Current is not { } u)
         {
             _detail.Children.Add(Ui.Card(Ui.Body(_users.Count == 0 ? "Cliquez sur « Lire l'Active Directory » pour voir les comptes, ceux qui sont verrouillés et les mots de passe qui expirent.\n\nLa liste reste en mémoire : elle n'est pas enregistrée sur ce PC." : "Choisissez un utilisateur dans la liste.")));

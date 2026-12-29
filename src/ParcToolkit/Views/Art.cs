@@ -69,7 +69,20 @@ public static class Art
         return img;
     }
 
-    public static readonly ImageSource Logo = Draw(36, 36, ("rect:0,0,36,36,9", "#2F8BE6", null, 0), ("rect:8,9,20,13,2", "#FFFFFF", null, 0), ("M14,27 h8 M18,22 v5", null, "#FFFFFF", 2.4));
+    /// <summary>Le P dont la boucle est un écran, et trois carrés pour les postes. Même dessin que Assets/logo.svg.</summary>
+    public static readonly ImageSource Logo = MakeLogo();
+    static ImageSource MakeLogo()
+    {
+        var p = new DrawingGroup { Transform = new TransformGroup { Children = { new SkewTransform(-9, 0), new ScaleTransform(0.91, 0.91), new TranslateTransform(9.2, 3) } } };
+        void Add(string shape, string color) => p.Children.Add(new GeometryDrawing(Color(color), null, Parse(shape)));
+        Add("F0 M20,11 H40.5 A14.5,14.5 0 0 1 40.5,40 H29.5 V53.5 H20 Z M29.5,19 V32 H43 A3.5,3.5 0 0 0 46.5,28.5 V22.5 A3.5,3.5 0 0 0 43,19 Z", "#FFFFFF");
+        Add("M29,18.5 V32.5 H43 A4,4 0 0 0 47,28.5 V22.5 A4,4 0 0 0 43,18.5 Z", "#35C6FF");
+        Add("rect:11.5,11,6,6,1.2", "#35C6FF"); Add("rect:4.5,18.5,6,6,1.2", "#4AA3F5"); Add("rect:11.5,26,6,6,1.2", "#4AA3F5");
+        var back = new LinearGradientBrush(((SolidColorBrush)Color("#1F58AC")).Color, ((SolidColorBrush)Color("#12305F")).Color, 90);
+        var img = new DrawingImage(new DrawingGroup { Children = { new GeometryDrawing(back, null, Parse("rect:0,0,64,64,15")), p } });
+        img.Freeze();
+        return img;
+    }
 
     static readonly Dictionary<string, ImageSource> Cache = new();
     static ImageSource Cached(string key, Func<ImageSource> make) { if (!Cache.TryGetValue(key, out var i)) Cache[key] = i = make(); return i; }

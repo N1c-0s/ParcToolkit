@@ -1,9 +1,11 @@
 <Window x:Class="ParcToolkit.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:v="clr-namespace:ParcToolkit.Views"
         Title="Parc Toolkit" Width="1360" Height="880" MinWidth="1020" MinHeight="640"
         WindowStartupLocation="CenterScreen" Background="{StaticResource Ground}"
         FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="14" Foreground="{StaticResource Ink}">
+    <Window.TaskbarItemInfo><TaskbarItemInfo x:Name="Taskbar"/></Window.TaskbarItemInfo>
     <Grid x:Name="Root" Background="{StaticResource Ground}">
         <!-- Écran verrouillé : pendant qu'il est visible, « Shell » est retiré de l'affichage et du clavier. -->
         <ContentControl x:Name="LockHost" Visibility="Collapsed" Focusable="False" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
@@ -44,13 +46,16 @@
                     <DockPanel>
                         <DockPanel DockPanel.Dock="Top" LastChildFill="True">
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <Button x:Name="RetryButton" Click="Retry_Click" Style="{StaticResource OnDark}" Visibility="Collapsed" ToolTip="Relance la dernière action, seulement sur les postes en échec"/>
                                 <Button x:Name="CancelButton" Content="Arrêter" Click="Cancel_Click" Style="{StaticResource OnDark}" IsEnabled="False" Visibility="Collapsed"/>
                                 <Button x:Name="CopyLogButton" Content="Copier" Click="CopyLog_Click" Style="{StaticResource OnDark}" Visibility="Collapsed"/>
                                 <Button x:Name="ClearLogButton" Content="Effacer" Click="ClearLog_Click" Style="{StaticResource OnDark}" Visibility="Collapsed"/>
                                 <Button x:Name="LogButton" Content="Voir le détail" Click="Log_Click" Style="{StaticResource OnDark}"/>
                             </StackPanel>
                             <Ellipse x:Name="LogDot" Width="9" Height="9" Fill="#5FD09A" VerticalAlignment="Center" Margin="0,0,11,0"/>
+                            <v:Mark x:Name="BusyMark" Kind="busy" OnDark="True" Width="16" Height="16" VerticalAlignment="Center" Margin="0,0,10,0" Visibility="Collapsed"/>
                             <TextBlock x:Name="BusyText" Foreground="#8CC8FF" FontWeight="SemiBold" FontSize="13.5" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                            <ProgressBar x:Name="BusyBar" Style="{StaticResource Bar}" Width="150" Background="#38506A" Foreground="#35C6FF" VerticalAlignment="Center" Margin="0,0,16,0" Visibility="Collapsed" AutomationProperties.Name="Postes terminés"/>
                             <TextBlock x:Name="LastText" Foreground="#DCE7F1" FontSize="13.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                         </DockPanel>
                         <ListBox x:Name="LogList" Height="190" Margin="0,8,0,4" Visibility="Collapsed" Background="Transparent" BorderThickness="0" Foreground="#DCE7F1"

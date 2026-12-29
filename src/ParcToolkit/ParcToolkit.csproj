@@ -10,7 +10,9 @@
     <AssemblyName>ParcToolkit</AssemblyName>
     <RootNamespace>ParcToolkit</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.8.0</Version>
+    <Version>0.8.1</Version>
+    <ApplicationIcon>Assets\ParcToolkit.ico</ApplicationIcon>
+    <AssemblyTitle>Parc Toolkit</AssemblyTitle>
     <Product>Parc Toolkit</Product>
     <Description>Gestion d'un parc Windows par WinRM</Description>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
