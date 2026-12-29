@@ -215,6 +215,20 @@ function Set-WinRmState($Computer, $A, [string]$Mode) {
 function Enable-WinRm($Computer, $A) { Set-WinRmState $Computer $A 'Enable' }
 function Disable-WinRm($Computer, $A) { Set-WinRmState $Computer $A 'Disable' }
 
+function New-Search([string]$Base, [string]$Filter, [string]$Scope, [string[]]$Attributes) {
+    $q = New-Object System.DirectoryServices.Protocols.SearchRequest
+    $q.DistinguishedName = $Base; $q.Filter = $Filter; $q.Scope = $Scope
+    # Un par un : passée au constructeur, PowerShell transforme la liste en un seul mot et l'annuaire ne renvoie rien.
+    foreach ($x in $Attributes) { [void]$q.Attributes.Add($x) }
+    return $q
+}
+
+function Get-EntryValues($Entry, [string]$Name) {
+    # Les noms sont rangés en minuscules dans la réponse.
+    $k = $Name.ToLowerInvariant()
+    if ($Entry.Attributes.Contains($k)) { foreach ($v in $Entry.Attributes[$k].GetValues([string])) { [string]$v } }
+}
+
 # ---- Utilisateurs de l'annuaire (LDAP signé et chiffré, avec le compte qui lance l'application)
 function Connect-Directory($A) {
     Add-Type -AssemblyName System.DirectoryServices.Protocols, System.DirectoryServices
@@ -233,8 +247,9 @@ function Connect-Directory($A) {
     $c.Bind()
     $base = [string]$A.Base
     if (-not $base) {
-        $r = $c.SendRequest((New-Object System.DirectoryServices.Protocols.SearchRequest '', '(objectClass=*)', 'Base', @('defaultNamingContext')))
-        $base = [string]$r.Entries[0].Attributes['defaultNamingContext'][0]
+        $r = $c.SendRequest((New-Search '' '(objectClass=*)' 'Base' 'defaultNamingContext'))
+        $base = [string](Get-EntryValues $r.Entries[0] 'defaultNamingContext')
+        if (-not $base) { throw 'Le contrôleur de domaine n''a pas donné le nom de l''annuaire.' }
     }
     [pscustomobject]@{ Ldap = $c; Base = $base }
 }
@@ -243,13 +258,12 @@ $UserAttributes = @('sAMAccountName', 'displayName', 'cn', 'mail', 'telephoneNum
     'pwdLastSet', 'lastLogonTimestamp', 'accountExpires', 'memberOf', 'adminCount', 'msDS-UserPasswordExpiryTimeComputed', 'whenCreated')
 
 function ConvertTo-User($Entry) {
-    $get = { param($n) if ($Entry.Attributes.Contains($n) -and $Entry.Attributes[$n].Count) { [string]$Entry.Attributes[$n][0] } else { '' } }
+    $get = { param($n) [string](Get-EntryValues $Entry $n | Select-Object -First 1) }
     # 0 et le maximum d'un entier 64 bits veulent dire « jamais » dans l'annuaire.
     $day = { param($n, $f) $v = 0L; if ([long]::TryParse((& $get $n), [ref]$v) -and $v -gt 0 -and $v -lt 2650467743999999999) { [DateTime]::FromFileTime($v).ToString($f) } else { '' } }
     $uac = 0; [void][int]::TryParse((& $get 'userAccountControl'), [ref]$uac)
     $now = 0; [void][int]::TryParse((& $get 'msDS-User-Account-Control-Computed'), [ref]$now)
-    $groups = @(if ($Entry.Attributes.Contains('memberOf')) {
-        foreach ($g in $Entry.Attributes['memberOf'].GetValues([string])) { if ($g -match '^[^=]+=((?:\\.|[^,\\])+)') { $Matches[1] -replace '\\([,+"\\<>;=#])', '$1' } } })
+    $groups = @(foreach ($g in @(Get-EntryValues $Entry 'memberOf')) { if ($g -match '^[^=]+=((?:\\.|[^,\\])+)') { $Matches[1] -replace '\\([,+"\\<>;=#])', '$1' } })
     $dn = [string]$Entry.DistinguishedName
     [pscustomobject]@{
         Dn = $dn; Login = & $get 'sAMAccountName'; Name = $(if (& $get 'displayName') { & $get 'displayName' } else { & $get 'cn' })
@@ -266,7 +280,7 @@ function ConvertTo-User($Entry) {
 }
 
 function Get-OneUser($Dir, [string]$Dn, [string]$Login) {
-    $r = $Dir.Ldap.SendRequest((New-Object System.DirectoryServices.Protocols.SearchRequest $Dn, '(objectClass=user)', 'Base', $UserAttributes))
+    $r = $Dir.Ldap.SendRequest((New-Search $Dn '(objectClass=user)' 'Base' $UserAttributes))
     if ($r.Entries.Count -ne 1) { throw 'Utilisateur introuvable : relisez l''annuaire.' }
     $u = ConvertTo-User $r.Entries[0]
     if (-not $Login -or $u.Login -ine $Login) { throw 'Ce compte a changé depuis la dernière lecture : relisez l''annuaire.' }
@@ -304,7 +318,7 @@ function Get-AdUsers($Computer, $A) {
         $list = New-Object System.Collections.Generic.List[object]
         $page = New-Object System.DirectoryServices.Protocols.PageResultRequestControl 500
         do {
-            $q = New-Object System.DirectoryServices.Protocols.SearchRequest $dir.Base, '(&(objectCategory=person)(objectClass=user)(sAMAccountName=*))', 'Subtree', $UserAttributes
+            $q = New-Search $dir.Base '(&(objectCategory=person)(objectClass=user)(sAMAccountName=*))' 'Subtree' $UserAttributes
             [void]$q.Controls.Add($page)
             $r = $dir.Ldap.SendRequest($q)
             foreach ($e in $r.Entries) { $list.Add((ConvertTo-User $e)) }

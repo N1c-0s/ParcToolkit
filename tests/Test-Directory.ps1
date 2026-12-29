@@ -10,6 +10,7 @@ function Run([string]$Action, $A = @{}) {
     [System.IO.File]::WriteAllText($f, (ConvertTo-Json @{ Action = $Action; Computers = @('-'); Args = $A; Throttle = 1; ForceRemote = $false; PsExec = ''; ForcePsExec = $false; Files = @(); Minutes = 5 } -Depth 5))
     @(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $runner -RequestFile $f)
 }
+function Run2([string]$Action) { $keep = $script:base; $script:base = ''; try { Run $Action } finally { $script:base = $keep } }
 function Check([string]$Name, $Lines, [scriptblock]$Test) {
     $ok = $false; try { $ok = [bool](& $Test) } catch { Write-Host $_ }
     if ($ok) { Write-Host "OK    $Name" } else { $script:failed++; Write-Host "ECHEC $Name"; $Lines | Select-Object -First 12 | ForEach-Object { Write-Host "      $(([string]$_).Substring(0, [math]::Min(600, ([string]$_).Length)))" } }
@@ -66,8 +67,8 @@ function One($l) { (Json $l).Users | Where-Object { $_.Login -eq 'c.leroy' } }
 
 $l = Run 'Get-AdUsers'
 Check 'annuaire : tous les utilisateurs, au-delà d''une page de 500' $l { (Json $l).Users.Count -eq 622 -and $l[-1] -match 'DONE\|OK' }
-(Json $l).Users | Where-Object { $_.Login -notlike 'test*' } | ForEach-Object { Write-Host "      info : $(ConvertTo-Json $_ -Compress)" }
-Write-Host "      info : $(ConvertTo-Json (Json $l).Users[5] -Compress)"
+(Json $l).Users | Where-Object { $_.Login -notlike 'test*' } | Select-Object -First 3 | ForEach-Object { Write-Host "      info : $(ConvertTo-Json $_ -Compress)" }
+$x = (Run2 'Get-AdUsers'); Check 'annuaire : base trouvée toute seule' $x { (Json $x).Users.Count -eq 622 }
 $u = One $l
 Check 'annuaire : nom, service, dossier et groupes avec accents et virgules' ($u | Out-String) { $u.Name -eq 'Claire Leroy é' -and $u.Department -eq 'Comptabilité' -and $u.Ou -eq 'Compta (é)' -and $u.Groups.Count -eq 2 -and $u.Groups -contains 'Compta, écriture' -and $u.Groups -contains 'Accès VPN' -and -not $u.Locked -and $u.PasswordSet -eq (Get-Date).ToString('yyyy-MM-dd') }
 Check 'ouverture avec le mot de passe de départ' @() { Test-Login $first }
