@@ -54,7 +54,7 @@ $quoted = { param($t) , [Text.Encoding]::Unicode.GetBytes("`"$t`"") }
 Add-Entry "OU=Compta (é),$base" @{ objectClass = 'organizationalUnit' }
 $dn = "CN=Leroy\, Claire,OU=Compta (é),$base"
 foreach ($u in @(@($dn, 'c.leroy', 'Claire Leroy é'), @("CN=Admin,OU=Compta (é),$base", 'adm', 'Admin'))) {
-    Add-Entry $u[0] @{ objectClass = @('user', 'msDS-BindableObject'); sAMAccountName = $u[1]; displayName = $u[2]; mail = "$($u[1])@exemple.be"; department = 'Comptabilité' }
+    Add-Entry $u[0] @{ objectClass = @('user', 'msDS-BindableObject'); sAMAccountName = $u[1]; userPrincipalName = "$($u[1])@essai"; displayName = $u[2]; mail = "$($u[1])@exemple.be"; department = 'Comptabilité' }
     $m = New-Object System.DirectoryServices.Protocols.ModifyRequest $u[0], 'Replace', 'unicodePwd', (& $quoted $first); [void]$ldap.SendRequest($m)
     foreach ($x in @('userAccountControl', '512'), @('msDS-UserAccountDisabled', 'FALSE')) { try { $m = New-Object System.DirectoryServices.Protocols.ModifyRequest $u[0], 'Replace', $x[0], $x[1]; [void]$ldap.SendRequest($m) } catch { Write-Host "      info : $($x[0]) : $($_.Exception.InnerException.Message)" } }
 }
@@ -65,7 +65,7 @@ foreach ($g in 'Accès VPN', 'Compta, écriture') { Add-Entry "CN=$($g -replace 
 function Test-Login([string]$Password) {
     $c = New-Object System.DirectoryServices.Protocols.LdapConnection 'localhost:50389'
     $c.AuthType = 'Basic'; $c.SessionOptions.ProtocolVersion = 3
-    try { $c.Bind((New-Object System.Net.NetworkCredential $dn, $Password)); return $true } catch { $script:why = "$($_.Exception.InnerException.Message) $($_.Exception.InnerException.ServerErrorMessage)"; return $false } finally { $c.Dispose() }
+    try { $c.Bind((New-Object System.Net.NetworkCredential 'c.leroy@essai', $Password)); return $true } catch { $script:why = "$($_.Exception.InnerException.Message) $($_.Exception.InnerException.ServerErrorMessage)"; return $false } finally { $c.Dispose() }
 }
 function One($l) { (Json $l).Users | Where-Object { $_.Login -eq 'c.leroy' } }
 
