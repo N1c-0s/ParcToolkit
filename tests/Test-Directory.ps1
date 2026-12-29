@@ -52,28 +52,30 @@ $ntds = [string]$ldap.SendRequest($q).Entries[0].Attributes['dsservicename'][0]
 [void]$ldap.SendRequest((New-Object System.DirectoryServices.Protocols.ModifyRequest $ntds, 'Replace', 'msDS-DefaultNamingContext', $base))
 $quoted = { param($t) , [Text.Encoding]::Unicode.GetBytes("`"$t`"") }
 Add-Entry "OU=Compta (é),$base" @{ objectClass = 'organizationalUnit' }
-$dn = "CN=Leroy\, Claire,OU=Compta (é),$base"
-foreach ($u in @(@($dn, 'c.leroy', 'Claire Leroy é'), @("CN=Admin,OU=Compta (é),$base", 'adm', 'Admin'))) {
+Add-Entry "OU=Atelier,$base" @{ objectClass = 'organizationalUnit' }
+$odd = "CN=Leroy\, Claire,OU=Compta (é),$base"      # nom avec virgule et accents : lecture et changement
+$dn = "CN=Paul Simon,OU=Atelier,$base"               # nom simple : ouvertures de session réelles
+foreach ($u in @(@($odd, 'c.leroy', 'Claire Leroy é'), @($dn, 'p.simon', 'Paul Simon'), @("CN=Admin,OU=Compta (é),$base", 'adm', 'Admin'))) {
     Add-Entry $u[0] @{ objectClass = @('user', 'msDS-BindableObject'); sAMAccountName = $u[1]; userPrincipalName = "$($u[1])@essai"; displayName = $u[2]; mail = "$($u[1])@exemple.be"; department = 'Comptabilité' }
     $m = New-Object System.DirectoryServices.Protocols.ModifyRequest $u[0], 'Replace', 'unicodePwd', (& $quoted $first); [void]$ldap.SendRequest($m)
     foreach ($x in @('userAccountControl', '512'), @('msDS-UserAccountDisabled', 'FALSE')) { try { $m = New-Object System.DirectoryServices.Protocols.ModifyRequest $u[0], 'Replace', $x[0], $x[1]; [void]$ldap.SendRequest($m) } catch { Write-Host "      info : $($x[0]) : $($_.Exception.InnerException.Message)" } }
 }
 $m = New-Object System.DirectoryServices.Protocols.ModifyRequest "CN=Admin,OU=Compta (é),$base", 'Replace', 'adminCount', '1'; [void]$ldap.SendRequest($m)
-foreach ($g in 'Accès VPN', 'Compta, écriture') { Add-Entry "CN=$($g -replace ',', '\,'),OU=Compta (é),$base" @{ objectClass = 'group'; member = $dn } }
+foreach ($g in 'Accès VPN', 'Compta, écriture') { Add-Entry "CN=$($g -replace ',', '\,'),OU=Compta (é),$base" @{ objectClass = 'group'; member = $odd } }
 1..620 | ForEach-Object { Add-Entry "CN=Test $_,OU=Compta (é),$base" @{ objectClass = 'user'; sAMAccountName = "test$_"; displayName = "Test $_" } }
 
 function Test-Login([string]$Password) {
     $c = New-Object System.DirectoryServices.Protocols.LdapConnection 'localhost:50389'
     $c.AuthType = 'Basic'; $c.SessionOptions.ProtocolVersion = 3
-    try { $c.Bind((New-Object System.Net.NetworkCredential 'c.leroy@essai', $Password)); return $true } catch { $script:why = "$($_.Exception.InnerException.Message) $($_.Exception.InnerException.ServerErrorMessage)"; return $false } finally { $c.Dispose() }
+    try { $c.Bind((New-Object System.Net.NetworkCredential $dn, $Password)); return $true } catch { $script:why = "$($_.Exception.InnerException.Message) $($_.Exception.InnerException.ServerErrorMessage)"; return $false } finally { $c.Dispose() }
 }
-function One($l) { (Json $l).Users | Where-Object { $_.Login -eq 'c.leroy' } }
+function One($l, $Login = 'p.simon') { (Json $l).Users | Where-Object { $_.Login -eq $Login } }
 
 $l = Run 'Get-AdUsers'
-Check 'annuaire : tous les utilisateurs, au-delà d''une page de 500' $l { (Json $l).Users.Count -eq 622 -and $l[-1] -match 'DONE\|OK' }
+Check 'annuaire : tous les utilisateurs, au-delà d''une page de 500' $l { (Json $l).Users.Count -eq 623 -and $l[-1] -match 'DONE\|OK' }
 (Json $l).Users | Where-Object { $_.Login -notlike 'test*' } | Select-Object -First 3 | ForEach-Object { Write-Host "      info : $(ConvertTo-Json $_ -Compress)" }
-$x = (Run2 'Get-AdUsers'); Check 'annuaire : base trouvée toute seule' $x { (Json $x).Users.Count -eq 622 }
-$u = One $l
+$x = (Run2 'Get-AdUsers'); Check 'annuaire : base trouvée toute seule' $x { (Json $x).Users.Count -eq 623 }
+$u = One $l 'c.leroy'
 Check 'annuaire : nom, service, dossier et groupes avec accents et virgules' ($u | Out-String) { $u.Name -eq 'Claire Leroy é' -and $u.Department -eq 'Comptabilité' -and $u.Ou -eq 'Compta (é)' -and $u.Groups.Count -eq 2 -and $u.Groups -contains 'Compta, écriture' -and $u.Groups -contains 'Accès VPN' -and -not $u.Locked -and $u.Title -eq '' -and $null -ne $u.Title -and $u.PasswordSet -eq (Get-Date).ToString('yyyy-MM-dd') }
 $ok = Test-Login $first; Check 'ouverture avec le mot de passe de départ' $script:why { $ok }
 
@@ -84,20 +86,22 @@ $l = Run 'Get-AdUsers'; $u = One $l
 Check 'compte verrouillé après des erreurs, vu dans la liste' ($u | Out-String) { $u.Locked -and $u.LockedAt -and -not (Test-Login $first) }
 $l = Run 'Unlock-AdUser' @{ Dn = $dn; Login = 'autre' }
 Check 'déverrouillage refusé si l''identifiant ne correspond plus' $l { $l[-1] -match 'DONE\|ERREUR' -and (One (Run 'Get-AdUsers')).Locked }
-$l = Run 'Unlock-AdUser' @{ Dn = $dn; Login = 'c.leroy' }
+$l = Run 'Unlock-AdUser' @{ Dn = $dn; Login = 'p.simon' }
 Check 'compte déverrouillé pour de vrai' $l { $l[-1] -match 'DONE\|OK' -and -not (Json $l).User.Locked -and (Test-Login $first) }
 
-$l = Run 'Reset-AdPassword' @{ Dn = $dn; Login = 'c.leroy'; Secret = (Protect-Text $new); MustChange = $false; Unlock = $false }
+$l = Run 'Reset-AdPassword' @{ Dn = $dn; Login = 'p.simon'; Secret = (Protect-Text $new); MustChange = $false; Unlock = $false }
 Check 'nouveau mot de passe accepté, ancien refusé' $l { $l[-1] -match 'DONE\|OK' -and (Test-Login $new) -and -not (Test-Login $first) }
 Check 'mot de passe absent des résultats' $l { -not ($l -match [regex]::Escape($new)) }
 1..5 | ForEach-Object { [void](Test-Login 'mauvais') }
-$l = Run 'Reset-AdPassword' @{ Dn = $dn; Login = 'c.leroy'; Secret = (Protect-Text "$new-2"); MustChange = $false; Unlock = $true }
+$l = Run 'Reset-AdPassword' @{ Dn = $dn; Login = 'p.simon'; Secret = (Protect-Text "$new-2"); MustChange = $false; Unlock = $true }
 Check 'nouveau mot de passe et déverrouillage ensemble' $l { ($l -match 'déverrouillé') -and (Test-Login "$new-2") }
 [void](net accounts /minpwlen:12)
-$l = Run 'Reset-AdPassword' @{ Dn = $dn; Login = 'c.leroy'; Secret = (Protect-Text 'court'); MustChange = $false; Unlock = $false }
+$l = Run 'Reset-AdPassword' @{ Dn = $dn; Login = 'p.simon'; Secret = (Protect-Text 'court'); MustChange = $false; Unlock = $false }
 Check 'mot de passe trop court : refus expliqué, ancien gardé' $l { ($l -match 'stratégie du domaine') -and $l[-1] -match 'DONE\|ERREUR' -and (Test-Login "$new-2") }
-$l = Run 'Reset-AdPassword' @{ Dn = $dn; Login = 'c.leroy'; Secret = (Protect-Text "$new-3"); MustChange = $true; Unlock = $false }
+$l = Run 'Reset-AdPassword' @{ Dn = $dn; Login = 'p.simon'; Secret = (Protect-Text "$new-3"); MustChange = $true; Unlock = $false }
 Check 'à changer à la prochaine session' $l { (Json $l).User.MustChange -and $l[-1] -match 'DONE\|OK' }
+$l = Run 'Reset-AdPassword' @{ Dn = $odd; Login = 'c.leroy'; Secret = (Protect-Text "$new-5"); MustChange = $false; Unlock = $false }
+Check 'mot de passe changé pour un nom avec virgule et accents' $l { $l[-1] -match 'DONE\|OK' }
 $l = Run 'Reset-AdPassword' @{ Dn = "CN=Admin,OU=Compta (é),$base"; Login = 'adm'; Secret = (Protect-Text "$new-4"); MustChange = $false; Unlock = $false }
 Check 'compte administrateur protégé' $l { ($l -match 'administrateur') -and $l[-1] -match 'DONE\|ERREUR' }
 $l = Run 'Unlock-AdUser' @{ Dn = "CN=Absent,$base"; Login = 'absent' }
