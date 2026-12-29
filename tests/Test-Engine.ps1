@@ -66,7 +66,7 @@ foreach ($remote in $false, $true) {
 
 # ---- 0.5 : logiciels, scripts, Office, mises à jour, par les trois chemins
 $cmd = Join-Path $env:TEMP 'faux-installateur.exe'; Copy-Item "$env:SystemRoot\System32\cmd.exe" $cmd -Force
-$hash = (Get-FileHash $cmd).Hash
+$hash = $hash1 = (Get-FileHash $cmd).Hash
 $px2 = ''
 try { $px2 = Join-Path $env:TEMP 'PsExec64.exe'; Invoke-WebRequest 'https://live.sysinternals.com/PsExec64.exe' -OutFile $px2 -UseBasicParsing } catch { $px2 = '' }
 $ways = @(@('local', $false, ''), @('WinRM', $true, '')); if ($px2) { $ways += , @('PsExec', $true, $px2) }
@@ -240,6 +240,27 @@ if ($ready) {
     }
     Remove-AnyDesk
 } else { Write-Host 'IGNORÉ AnyDesk réel : téléchargement impossible' }
+
+# 0.8 : réveil, veille, fichier qui accompagne un installateur
+foreach ($remote in $false, $true) {
+    $w = if ($remote) { 'WinRM' } else { 'local' }
+    $udp = New-Object System.Net.Sockets.UdpClient 9; $udp.Client.ReceiveTimeout = 3000
+    try {
+        $l = Run 'Send-Wake' @{ Macs = @('02:00:5E:00:00:21', 'pas-une-mac') } $remote
+        $from = New-Object System.Net.IPEndPoint ([System.Net.IPAddress]::Any), 0
+        $b = $udp.Receive([ref]$from)
+        Check "$w signal de réveil reçu sur le réseau, au bon format" $l { $l[-1] -match 'DONE\|OK' -and $b.Length -eq 102 -and -not ($b[0..5] -ne 255) -and ([BitConverter]::ToString($b, 6) -eq (@('02-00-5E-00-00-21') * 16 -join '-')) }
+    } catch { Check "$w signal de réveil reçu sur le réseau" $l { Write-Host $_; $false } } finally { $udp.Close() }
+    $l = Run 'Send-Wake' @{ Macs = @('00:00:00:00:00:00') } $remote; Check "$w adresse MAC vide refusée" $l { $l[-1] -match 'DONE\|ERREUR' }
+    $pw = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power'; Set-ItemProperty $pw HiberbootEnabled 1 -Type DWord
+    $l = Run 'Enable-WakeOnLan' @{} $remote; Check "$w réveil autorisé : démarrage rapide coupé" $l { (Get-ItemProperty $pw).HiberbootEnabled -eq 0 -and $l[-1] -notmatch 'DONE\|ERREUR' }
+    powercfg.exe /change standby-timeout-ac 30
+    $l = Run 'Disable-Sleep' @{} $remote; Check "$w pas de veille sur secteur" $l { ((powercfg.exe /query SCHEME_CURRENT SUB_SLEEP STANDBYIDLE | Select-String '0x[0-9a-f]{8}' | Select-Object -Last 2)[0] -match '0x00000000') -and $l[-1] -match 'DONE\|OK' }
+    $cfg = Join-Path $env:TEMP 'config essai.txt'; Set-Content $cfg 'contenu-essai'; $res = Join-Path $env:SystemDrive '\ptk-res.txt'; Remove-Item $res -ErrorAction SilentlyContinue
+    $l = Run 'Install-Package' @{ Folder = '%SystemRoot%\@@DOSSIER@@'; File = 'faux-installateur.exe'; Arguments = "/c copy `"{dossier}\config essai.txt`" $res"; Sha256 = $hash1 } $remote @($me) '' @($cmd, $cfg)
+    Check "$w installateur : {dossier} désigne les fichiers copiés" $l { (Get-Content $res) -eq 'contenu-essai' -and $l[-1] -match 'DONE\|OK' }
+    Remove-Item $res -ErrorAction SilentlyContinue
+}
 
 if ($script:failed) { Write-Host "$script:failed échec(s)"; exit 1 }
 exit 0

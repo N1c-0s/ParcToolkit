@@ -7,6 +7,30 @@ namespace ParcToolkit.Services;
 /// <summary>Parc fictif du mode --demo.</summary>
 static class DemoData
 {
+    /// <summary>Utilisateurs fictifs, reliés aux postes fictifs par leur identifiant.</summary>
+    public static System.Collections.Generic.List<AdUser> Users()
+    {
+        var now = DateTime.Now;
+        string D(double days) => now.AddDays(days).ToString("yyyy-MM-dd HH:mm");
+        AdUser U(string name, string login, string service, string title, double set, double expires, params string[] groups) => new()
+        {
+            Name = name, Login = login, Department = service, Title = title, Mail = login + "@exemple.be", Phone = "+32 2 555 01 " + (10 + login.Length), Ou = service + " < Utilisateurs", Dn = $"CN={name},OU={service},OU=Utilisateurs,DC=exemple,DC=local",
+            PasswordSet = D(set)[..10], PasswordExpires = D(expires), LastLogon = D(-3)[..10], Groups = groups.Append("Tout le personnel").OrderBy(g => g).ToList(),
+        };
+        var l = new System.Collections.Generic.List<AdUser>
+        {
+            U("Claire Leroy", "c.leroy", "Comptabilité", "Comptable", -61, 29, "Comptabilité", "Imprimante couleur", "VPN"), U("Alice Martin", "a.martin", "Accueil", "Secrétaire", -20, 70, "Accueil"),
+            U("Romain Garnier", "r.garnier", "Atelier", "Chef d'atelier", -86, 4, "Atelier", "Plans en écriture"), U("Nadia Blanc", "n.blanc", "Laboratoire", "Technicienne", -95, -5, "Laboratoire"),
+            U("Julien Petit", "j.petit", "Accueil", "Accueil", -40, 50, "Accueil"), U("Paul Simon", "p.simon", "Comptabilité", "Responsable", -12, 78, "Comptabilité", "VPN"), U("Luc Morel", "l.morel", "Stock", "Magasinier", -33, 57, "Stock"),
+            U("Emma Faure", "e.faure", "Laboratoire", "Analyste", -8, 82, "Laboratoire"), U("Marc Dubois", "m.dubois", "Atelier", "Technicien", -52, 38, "Atelier"), U("Sophie Lambert", "s.lambert", "Direction", "Directrice", -30, 60, "Direction", "VPN"),
+            U("Hugo Noël", "h.noel", "Stock", "Stagiaire", -200, -110, "Stock"), U("Compte de service sauvegarde", "svc-sauvegarde", "Informatique", "", -400, 0, "Opérateurs de sauvegarde"),
+        };
+        AdUser Of(string login) => l.First(u => u.Login == login);
+        (Of("c.leroy").Locked, Of("c.leroy").LockedAt) = (true, D(-0.02));
+        Of("n.blanc").PasswordExpired = true; Of("j.petit").MustChange = true; Of("h.noel").Disabled = true; Of("svc-sauvegarde").NeverExpires = true; Of("svc-sauvegarde").PasswordExpires = ""; Of("svc-sauvegarde").Admin = true;
+        return l;
+    }
+
     public static void Fill(Store s)
     {
         s.Settings.Technician = "admin.demo";
@@ -91,6 +115,9 @@ static class DemoData
             Copies = { new() { Name = "Copie vers NAS", Script = @"C:\Scripts\copie.bat", Lines = { @"robocopy E:\Commun \\192.0.2.8\sauvegarde\Commun /MIR /R:2 /W:5" }, Mirror = true, Enabled = true, LastRun = Day(0.4), NextRun = Day(-0.6), Result = 0 }, new() { Name = "Copie Comptabilité", Lines = { @"robocopy.exe E:\Compta \\192.0.2.8\sauvegarde\Compta /E" }, Enabled = true, LastRun = Day(1.4), NextRun = Day(-0.6), Result = 8 } } };
         s.Nas.Add(new() { Host = "192.0.2.8", Status = new() { Name = "NAS-SAUVEGARDE", Model = "NAS 4 baies", Read = now, Volumes = { new() { Name = "Volume 1 (RAID 5)", Total = 10.7 * Math.Pow(1024, 4), Free = 0.66 * Math.Pow(1024, 4), Status = "Ready" } },
             Disks = { new() { Name = "HDD1", Model = "Disque 4 To", Temp = "38 °C", Smart = "GOOD" }, new() { Name = "HDD2", Model = "Disque 4 To", Temp = "39 °C", Smart = "GOOD" }, new() { Name = "HDD3", Model = "Disque 4 To", Temp = "44 °C", Smart = "Warning" }, new() { Name = "HDD4", Model = "Disque 4 To", Temp = "40 °C", Smart = "GOOD" } } } });
+        s.Profiles[0].Name = "Comptabilité";
+        s.Profiles[0].Steps = new() { SetupActions.Act("gpo"), new() { Kind = "software", Files = { @"\\SRV-FICHIERS\Logiciels\7z2409-x64.msi" } }, new() { Kind = "anydesk" }, SetupActions.Act("reveil"), SetupActions.Act("updates") };
+        s.Profiles.Add(new() { Name = "Atelier", Steps = { SetupActions.Act("gpo"), SetupActions.Act("veille") } });
         s.Settings.MorningRead = now;
         s.Network.SetReference();
         Dev("192.0.2.117", "02:00:5E:00:01:17", "", "Inconnu", "Appareil web", "80 http");

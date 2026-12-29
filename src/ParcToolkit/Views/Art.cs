@@ -29,6 +29,7 @@ public static class Art
         ["Maintenance"] = new[] { "M14,7 a4,4 0 0 1 5,-4 l-2.5,2.5 2,2 L21,5 a4,4 0 0 1 -5,5 L8,18 a2.1,2.1 0 0 1 -3,-3 z" },
         ["Scripts"] = new[] { "rect:3,4,18,16,2", "M7,9 l3,3 -3,3 M12.5,15 H17" },
         ["Rapport"] = new[] { "rect:4,3,16,18,2", "M8,16 v-3 M12,16 V8 M16,16 v-5" },
+        ["Nouveau PC"] = new[] { "rect:3,4,18,12,2", "M8,20 h8 M12,16 v4 M12,7 v6 M9,10 h6" },
         ["Journal"] = new[] { "circle:12,12,9", "M12,7 v5 l3,2" },
         ["Réglages"] = new[] { "M4,7 h9 M17,7 h3 M4,17 h3 M11,17 h9", "circle:15,7,2", "circle:9,17,2" },
         ["Verrouiller"] = new[] { "rect:5,11,14,10,2", "M8,11 V7 a4,4 0 0 1 8,0 v4" },

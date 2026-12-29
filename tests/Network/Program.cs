@@ -155,6 +155,11 @@ Check("destination acceptée", FileSender.CheckFolder(@"C:\Outils\Modèles") == 
     Check("aucun fichier partiel", Directory.GetFiles(root, "*.ptk-partiel", SearchOption.AllDirectories).Length == 0);
     Directory.Delete(root, true);
 }
+// Réveil par le réseau : qui envoie le signal
+var wake = new[] { new WakeHost("PC-A", "192.0.2.10", 1, false), new WakeHost("PC-B", "192.0.2.11", 2, true), new WakeHost("PC-C", "192.0.2.12", 2, false), new WakeHost("PC-D", "192.0.2.13", 0, false), new WakeHost("PC-E", "198.51.100.9", 2, false), new WakeHost("PC-F", "192.0.2.14", 2, false), new WakeHost("PC-G", "", 2, false) };
+Check("réveil : relais du même réseau, WinRM et fixe d'abord, jamais la cible", WakePlan.Relays("192.0.2.60", wake, new[] { "pc-f" }).SequenceEqual(new[] { "PC-C", "PC-B", "PC-A" }), string.Join(",", WakePlan.Relays("192.0.2.60", wake, new[] { "pc-f" })));
+Check("réveil : aucun relais ailleurs ni sans adresse", WakePlan.Relays("203.0.113.5", wake, Array.Empty<string>()).Count == 0 && WakePlan.Relays("", wake, Array.Empty<string>()).Count == 0);
+Check("réveil : vrai masque respecté", WakePlan.InNets("192.0.3.7", new[] { "192.0.2.50/23" }) && !WakePlan.InNets("192.0.3.7", new[] { "192.0.2.50/24" }) && !WakePlan.InNets("192.0.2.200", new[] { "192.0.2.50/25" }) && !WakePlan.InNets("", new[] { "192.0.2.50/24" }) && WakePlan.InNets("192.0.2.5", new[] { "192.0.2.5/32" }));
 Check("scripts intrusifs repérés", NmapRunner.RiskyScripts("-p 445 --script=smb-*,http-title", lib).SequenceEqual(new[] { "smb-brute" }) && NmapRunner.RiskyScripts("--script vuln", lib).Count == 1 && NmapRunner.RiskyScripts("--script http-title", lib).Count == 0);
 Check("arguments nmap", NmapRunner.BuildArgs(ScanProfiles.All[0], "192.0.2.0/24") == "-sn -PR -PE -PS22,80,443,3389 -PA80 -T4 192.0.2.0/24", NmapRunner.BuildArgs(ScanProfiles.All[0], "192.0.2.0/24"));
 

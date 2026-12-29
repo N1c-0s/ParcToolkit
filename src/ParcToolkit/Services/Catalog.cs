@@ -84,6 +84,11 @@ public static class Catalog
         new() { Group = "Réseau et stratégies", Title = "Actualiser les GPO", Description = "gpupdate /force, sans fermer la session.", Engine = "Update-GroupPolicy",
             Confirm = "Les stratégies de groupe seront réappliquées. Aucune fermeture de session." },
 
+        new() { Group = "Réseau et stratégies", Title = "Autoriser le réveil par le réseau", Description = "Règle la carte réseau pour pouvoir allumer le PC à distance.", Engine = "Enable-WakeOnLan",
+            Confirm = "La carte réseau filaire acceptera les réveils, et le démarrage rapide de Windows sera désactivé : le PC mettra quelques secondes de plus à démarrer. Pris en compte au prochain redémarrage. Le BIOS du PC doit aussi le permettre." },
+        new() { Group = "Réseau et stratégies", Title = "Pas de mise en veille sur secteur", Description = "Le PC reste joignable tant qu'il est branché.", Engine = "Disable-Sleep",
+            Confirm = "Le PC ne se mettra plus en veille quand il est branché : il consommera plus la nuit s'il n'est pas éteint. L'écran s'éteint toujours comme avant." },
+
         new() { Group = "Windows Update", Title = "Chercher les mises à jour", Description = "Compte ce qui manque sur chaque poste. 1 à 5 minutes.", Engine = "Get-WindowsUpdates" },
         new() { Group = "Windows Update", Title = "Installer les mises à jour", Description = "Tout ce qui est proposé, sauf les nouvelles versions de Windows.", Engine = "Install-WindowsUpdates", Args = new() { ["Ids"] = System.Array.Empty<string>() }, Danger = true,
             Confirm = "Toutes les mises à jour proposées seront téléchargées et installées. Cela peut dépasser une heure et ralentir le poste. Pas de redémarrage automatique : l'application vous dira où il est nécessaire." },

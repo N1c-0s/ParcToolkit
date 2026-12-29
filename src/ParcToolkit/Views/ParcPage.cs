@@ -76,6 +76,8 @@ public sealed class ParcPage : UserControl
             Ui.Button("Maintenance", () => main.ShowPage("Maintenance")),
             Ui.MenuButton("Plus", m =>
             {
+                m.Item("Réveiller (allumer par le réseau)", async () => await main.WakeAsync(main.Checked));
+                m.Items.Add(new Separator());
                 m.Item("Envoyer des fichiers…", async () => await main.SendFilesAsync(main.Checked));
                 m.Item("Installer un logiciel…", async () => await main.DeployAsync(main.Checked));
                 m.Item("Lire les identifiants AnyDesk", async () => await main.ReadAnyDeskAsync(main.Checked));
@@ -159,7 +161,7 @@ public sealed class ParcPage : UserControl
 
     static bool ValidName(string n) => Regex.IsMatch(n, @"^(?!\d+(\.\d+){3}$)[A-Za-z0-9][A-Za-z0-9.\-]{0,253}$");
 
-    void Add()
+    public void Add()
     {
         var n = InputDialog.Ask(_main, "Ajouter un poste", "Nom du poste dans le domaine (pas son adresse IP)", "")?.Trim();
         if (string.IsNullOrEmpty(n)) return;

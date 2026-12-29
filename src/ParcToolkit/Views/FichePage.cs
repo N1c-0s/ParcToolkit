@@ -91,6 +91,9 @@ public sealed class FichePage : UserControl
             }),
             Ui.MenuButton("Plus", m =>
             {
+                m.Item("Réveiller (allumer par le réseau)", async () => await _main.WakeAsync(one));
+                if (p.User.Length > 0) m.Item("Voir l'utilisateur " + p.UserShort, () => _main.OpenUser(p.UserShort));
+                m.Items.Add(new Separator());
                 m.Item("Tester la connexion", async () => await _main.TestAsync(one));
                 m.Item("Bureau à distance", () => Launch("mstsc.exe", "/v:" + p.Name));
                 m.Item("Gestion de l'ordinateur", () => Launch("mmc.exe", "compmgmt.msc", "/computer=" + p.Name));
@@ -145,7 +148,7 @@ public sealed class FichePage : UserControl
         catch (Exception ex) { _main.AddLog(LogLevel.Erreur, ex.Message); }
     }
 
-    static Panel AddCard(Panel wrap, string title, (string, string?)[] rows)
+    internal static Panel AddCard(Panel wrap, string title, (string, string?)[] rows)
     {
         var g = new Grid();
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(104) });
@@ -268,6 +271,7 @@ public sealed class FichePage : UserControl
         var l = new List<(string Kind, string Title, string Detail, string Button, string Style, Action? Do)>();
         ActionDef Def(string engine) => Catalog.All.First(a => a.Engine == engine && (a.Engine != "Clear-TempFiles" || a.Confirm != null));
         var one = new[] { p };
+        if (p.State == "Hors ligne") l.Add(("warn", "Poste éteint", _main.Store.MacsOf(p).Count > 0 ? "Il ne répondait pas au dernier test." : "Il ne répondait pas au dernier test. Son adresse MAC est inconnue : pas de réveil possible.", _main.Store.MacsOf(p).Count > 0 ? "Réveiller" : "", "Primary", _main.Store.MacsOf(p).Count > 0 ? async () => await _main.WakeAsync(one) : null));
         if (p.State == "Accès refusé") l.Add(("warn", "Accès refusé", "Le poste répond, mais refuse votre compte : il doit être administrateur de ce poste.", "", "", null));
         if (p.State == "Ping seulement") l.Add(("warn", "Poste injoignable par l'application", "Il répond au ping, mais un pare-feu bloque le reste, ou le DNS désigne un autre appareil.", "", "", null));
         if (p.SameIp.Length > 0) l.Add(("warn", "DNS à vérifier", $"Même adresse que {p.SameIp} : un des deux enregistrements est périmé.", "", "", null));

@@ -19,7 +19,7 @@ public static class Engine
     /// <summary>Temps laissé à une action passée par PsExec, en minutes.</summary>
     public static int MinutesFor(string engine) => engine switch
     {
-        "Install-WindowsUpdates" => 180, "Start-OfficeRepair" => 120, "Remove-OfficeComplete" or "Repair-WindowsFiles" => 90,
+        "Install-WindowsUpdates" => 180, "Update-GroupPolicy" => 10, "Start-OfficeRepair" => 120, "Remove-OfficeComplete" or "Repair-WindowsFiles" => 90,
         "Install-AnyDesk" => 20, "Install-Package" or "Uninstall-Software" => 60, "Get-WindowsUpdates" => 20, _ => 6,
     };
 

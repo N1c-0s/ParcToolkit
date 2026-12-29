@@ -45,7 +45,7 @@ try {
 }
 
 # Actions exécutées depuis le poste d'administration ; toutes les autres le sont sur le poste visé.
-$localActions = @('Get-AdComputers', 'Test-Poste', 'Enable-WinRm', 'Disable-WinRm')
+$localActions = @('Get-AdComputers', 'Test-Poste', 'Enable-WinRm', 'Disable-WinRm', 'Get-AdUsers', 'Unlock-AdUser', 'Reset-AdPassword')
 $argsJson = ConvertTo-Json -InputObject $req.Args -Depth 5 -Compress
 $queue = New-Object 'System.Collections.Concurrent.ConcurrentQueue[string]'
 

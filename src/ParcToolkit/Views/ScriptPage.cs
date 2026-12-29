@@ -53,6 +53,9 @@ public sealed class ScriptPage : UserControl
         if (_list.Items.Count > 0) _list.SelectedIndex = 0;
     }
 
+    public IEnumerable<string> Names => _scripts.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase);
+    public string? CodeOf(string name) => _scripts.TryGetValue(name, out var c) ? c : null;
+
     void Load()
     {
         try

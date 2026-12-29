@@ -322,6 +322,8 @@ function Install-Package($A) {
     if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $A.Sha256) { 'ERREUR|Le fichier reçu ne correspond pas à l''original : installation annulée.'; return }
     "INFO|Installation de $($A.File)..."
     $log = Join-Path $dir 'installation.log'
+    # « {dossier} » : là où les fichiers ont été copiés sur le poste, pour une option comme /configure {dossier}\config.xml
+    $A.Arguments = ([string]$A.Arguments).Replace('{dossier}', $dir)
     switch ([System.IO.Path]::GetExtension($file).ToLowerInvariant()) {
         '.msi' { $code = Start-Hidden "$env:SystemRoot\System32\msiexec.exe" "/i `"$file`" /qn /norestart /l*v `"$log`" $($A.Arguments)" 45 }
         '.msp' { $code = Start-Hidden "$env:SystemRoot\System32\msiexec.exe" "/p `"$file`" /qn /norestart /l*v `"$log`" $($A.Arguments)" 45 }
@@ -524,6 +526,64 @@ function Install-WindowsUpdates($A) {
     else { Invoke-AsSystem @('Find-Updates', 'Install-UpdatesHere') "Install-UpdatesHere '$ids'" 170 }
 }
 
+# ---- Réveil par le réseau
+function Send-Wake($A) {
+    # Un réveil ne traverse pas les routeurs : il part de ce poste, sur chacune de ses cartes réseau.
+    $macs = @($A.Macs | Where-Object { $_ -match '^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$' -and $_ -notmatch '^(00[:-]?){6}$|^(FF[:-]?){6}$' } | Select-Object -Unique)
+    if (-not $macs.Count) { 'ERREUR|Aucune adresse MAC valable.'; return }
+    $sent = 0
+    foreach ($n in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+        if ($n.OperationalStatus -ne 'Up' -or $n.NetworkInterfaceType -in 'Loopback', 'Tunnel', 'Ppp') { continue }
+        foreach ($u in $n.GetIPProperties().UnicastAddresses) {
+            if ($u.Address.AddressFamily -ne 'InterNetwork' -or $u.Address.ToString() -like '169.254.*') { continue }
+            $ip = $u.Address.GetAddressBytes(); $mask = $u.IPv4Mask.GetAddressBytes()
+            $all = [byte[]](0..3 | ForEach-Object { $ip[$_] -bor (255 - $mask[$_]) })
+            $udp = $null
+            try {
+                $udp = New-Object System.Net.Sockets.UdpClient (New-Object System.Net.IPEndPoint $u.Address, 0)
+                $udp.EnableBroadcast = $true
+                foreach ($m in $macs) {
+                    $b = [byte[]]($m -split '[:-]' | ForEach-Object { [Convert]::ToByte($_, 16) })
+                    $packet = [byte[]](@(255) * 6 + $b * 16)
+                    foreach ($to in (New-Object System.Net.IPAddress (, $all)), [System.Net.IPAddress]::Broadcast) {
+                        foreach ($again in 1, 2) { [void]$udp.Send($packet, $packet.Length, (New-Object System.Net.IPEndPoint $to, 9)) }
+                    }
+                }
+                $sent++
+            } catch { "INFO|Carte « $($n.Name) » ignorée : $($_.Exception.Message)" } finally { if ($udp) { $udp.Close() } }
+        }
+    }
+    if ($sent) { "OK|Signal de réveil envoyé pour $($macs.Count) carte(s) réseau, depuis $env:COMPUTERNAME." } else { 'ERREUR|Aucune carte réseau n''a pu envoyer le signal.' }
+}
+
+function Enable-WakeOnLan($A) {
+    $done = @()
+    foreach ($n in @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { [string]$_.PhysicalMediaType -notmatch '802\.11|Bluetooth|Wireless' })) {
+        try {
+            $p = Get-NetAdapterPowerManagement -Name $n.Name -ErrorAction Stop
+            if ([string]$p.WakeOnMagicPacket -eq 'Unsupported') { "INFO|$($n.InterfaceDescription) : réveil non pris en charge par la carte ou son pilote."; continue }
+            if ([string]$p.WakeOnMagicPacket -ne 'Enabled') { Set-NetAdapterPowerManagement -Name $n.Name -WakeOnMagicPacket Enabled -NoRestart -ErrorAction Stop }
+            $id = [string]$n.PnPDeviceID
+            foreach ($k in 'MSPower_DeviceWakeEnable', 'MSNdis_DeviceWakeOnMagicPacketOnly') {
+                Get-CimInstance -Namespace root/wmi -ClassName $k -ErrorAction SilentlyContinue | Where-Object { $id -and $_.InstanceName -like "$([WildcardPattern]::Escape($id))*" } |
+                    ForEach-Object { if ($k -eq 'MSPower_DeviceWakeEnable') { $_.Enable = $true } else { $_.EnableWakeOnMagicPacketOnly = $true }; Set-CimInstance -InputObject $_ -ErrorAction Stop }
+            }
+            $done += [string]$n.InterfaceDescription
+        } catch { "ATTENTION|$($n.InterfaceDescription) : $($_.Exception.Message)" }
+    }
+    # Avec le démarrage rapide, un PC « éteint » dort à moitié et beaucoup de cartes n'écoutent plus.
+    Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power' -Name HiberbootEnabled -Value 0 -Type DWord -ErrorAction Stop
+    'OK|Démarrage rapide de Windows désactivé.'
+    if ($done.Count) { "OK|Réveil autorisé : $($done -join ', '). Pris en compte au prochain redémarrage." ; 'INFO|Le réveil doit aussi être permis dans le BIOS du PC (« Wake on LAN ») : l''application ne peut pas le vérifier.' }
+    else { 'ATTENTION|Aucune carte réseau filaire compatible sur ce poste : il ne pourra pas être réveillé.' }
+}
+
+function Disable-Sleep($A) {
+    $exe = "$env:SystemRoot\System32\powercfg.exe"
+    foreach ($o in 'standby-timeout-ac', 'hibernate-timeout-ac') { $out = (& $exe /change $o 0 2>&1 | Out-String).Trim(); if ($LASTEXITCODE -ne 0) { "ERREUR|powercfg : $out"; return } }
+    'OK|Plus de mise en veille sur secteur. Sur batterie, rien n''est changé.'
+}
+
 function Clear-DnsCache($A) { Clear-DnsClientCache; 'OK|Cache DNS vidé.' }
 
 function Update-GroupPolicy($A) {
@@ -569,7 +629,7 @@ function Stop-PosteRestart($A) {
 
 $ParcActions = @('Get-ServerStatus', 'Install-AnyDesk', 'Get-Inventory', 'Get-Health', 'Set-RemoteDesktop', 'Get-ServiceList', 'Get-ProcessList', 'Set-ServiceState', 'Stop-OneProcess', 'Show-RecentErrors',
     'Clear-TempFiles', 'Clear-DnsCache', 'Update-GroupPolicy', 'Clear-PrintQueue', 'Repair-WindowsFiles', 'Send-UserMessage', 'Restart-Poste', 'Stop-PosteRestart',
-    'Install-Package', 'Uninstall-Software', 'Invoke-CustomScript', 'Get-WindowsUpdates', 'Install-WindowsUpdates')
+    'Install-Package', 'Uninstall-Software', 'Invoke-CustomScript', 'Get-WindowsUpdates', 'Install-WindowsUpdates', 'Send-Wake', 'Enable-WakeOnLan', 'Disable-Sleep')
 
 function Invoke-ParcAction([string]$Computer, [string]$Action, [string]$ArgsJson) {
     $ProgressPreference = 'SilentlyContinue'

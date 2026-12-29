@@ -131,7 +131,8 @@ public sealed class DeployDialog : Window
             foreach (var f in d.FileNames) if (!_files.Any(x => Path.GetFileName(x).Equals(Path.GetFileName(f), StringComparison.OrdinalIgnoreCase))) _files.Add(f);
             others.Text = "Avec : " + string.Join(", ", _files.Skip(1).Select(Path.GetFileName));
         });
-        var refresh = new CheckBox { Content = "Refaire l'inventaire des postes après l'installation", IsChecked = true };
+        var forProfile = postes.Count == 0;
+        var refresh = new CheckBox { Visibility = forProfile ? Visibility.Collapsed : Visibility.Visible, Content = "Refaire l'inventaire des postes après l'installation", IsChecked = true };
         void Go(bool first)
         {
             if (_files.Count == 0) { MessageBox.Show(this, "Choisissez un installateur.", Title); return; }
@@ -143,10 +144,10 @@ public sealed class DeployDialog : Window
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         // Avec plusieurs postes, l'essai sur un seul est l'action mise en avant.
         if (postes.Count > 1) buttons.Children.Add(Ui.Button($"Essayer sur {postes[0].Name}", () => Go(true), "Primary"));
-        buttons.Children.Add(Ui.Button(postes.Count == 1 ? $"Installer sur {postes[0].Name}" : $"Installer sur les {postes.Count} postes", () => Go(false), postes.Count == 1 ? "Primary" : "Danger"));
+        buttons.Children.Add(forProfile ? Ui.Button("Ajouter au profil", () => Go(false), "Primary") : Ui.Button(postes.Count == 1 ? $"Installer sur {postes[0].Name}" : $"Installer sur les {postes.Count} postes", () => Go(false), postes.Count == 1 ? "Primary" : "Danger"));
         buttons.Children.Add(new Button { Content = "Annuler", IsCancel = true });
-        var root = Ui.Stack(9, Ui.H1("Installer un logiciel"), Ui.Small("Vers " + string.Join(", ", postes.Take(10).Select(p => p.Name)) + (postes.Count > 10 ? $" et {postes.Count - 10} autres" : "") + ". L'installation se fait en compte système, sans fenêtre et sans redémarrage."),
-            Ui.Row(pick, more), file, sign, others, Ui.H2("Options silencieuses"), args, help, refresh, buttons);
+        var root = Ui.Stack(9, Ui.H1("Installer un logiciel"), Ui.Small(forProfile ? "Le fichier reste où il est : il sera copié sur chaque PC au moment de la préparation." : "Vers " + string.Join(", ", postes.Take(10).Select(p => p.Name)) + (postes.Count > 10 ? $" et {postes.Count - 10} autres" : "") + ". L'installation se fait en compte système, sans fenêtre et sans redémarrage."),
+            Ui.Row(pick, more), file, sign, others, Ui.H2("Options silencieuses"), args, help, Ui.Small("Pour désigner un fichier qui l'accompagne, écrivez {dossier}. Exemple : /configure {dossier}\\config.xml"), refresh, buttons);
         root.Margin = new Thickness(22);
         Content = root;
     }

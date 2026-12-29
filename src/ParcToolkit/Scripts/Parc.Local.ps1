@@ -215,9 +215,146 @@ function Set-WinRmState($Computer, $A, [string]$Mode) {
 function Enable-WinRm($Computer, $A) { Set-WinRmState $Computer $A 'Enable' }
 function Disable-WinRm($Computer, $A) { Set-WinRmState $Computer $A 'Disable' }
 
+# ---- Utilisateurs de l'annuaire (LDAP signé et chiffré, avec le compte qui lance l'application)
+function Connect-Directory($A) {
+    Add-Type -AssemblyName System.DirectoryServices.Protocols, System.DirectoryServices
+    $server = [string]$A.Server
+    # Le contrôleur principal connaît le premier les verrouillages et les nouveaux mots de passe.
+    if (-not $server) { try { $server = [System.DirectoryServices.ActiveDirectory.Domain]::GetCurrentDomain().PdcRoleOwner.Name } catch { throw 'Aucun contrôleur de domaine joignable. Ce PC est-il dans le domaine et sur le réseau ?' } }
+    $name, $port = $server -split ':', 2
+    $id = if ($port) { New-Object System.DirectoryServices.Protocols.LdapDirectoryIdentifier $name, ([int]$port) } else { New-Object System.DirectoryServices.Protocols.LdapDirectoryIdentifier $name }
+    $c = New-Object System.DirectoryServices.Protocols.LdapConnection $id
+    $c.AuthType = 'Negotiate'
+    $c.Timeout = [TimeSpan]::FromSeconds(60)
+    $c.SessionOptions.ProtocolVersion = 3
+    $c.SessionOptions.ReferralChasing = 'None'
+    $c.SessionOptions.Signing = $true
+    $c.SessionOptions.Sealing = $true
+    $c.Bind()
+    $base = [string]$A.Base
+    if (-not $base) {
+        $r = $c.SendRequest((New-Object System.DirectoryServices.Protocols.SearchRequest '', '(objectClass=*)', 'Base', @('defaultNamingContext')))
+        $base = [string]$r.Entries[0].Attributes['defaultNamingContext'][0]
+    }
+    [pscustomobject]@{ Ldap = $c; Base = $base }
+}
+
+$UserAttributes = @('sAMAccountName', 'displayName', 'cn', 'mail', 'telephoneNumber', 'mobile', 'department', 'title', 'description', 'userAccountControl', 'msDS-User-Account-Control-Computed', 'lockoutTime',
+    'pwdLastSet', 'lastLogonTimestamp', 'accountExpires', 'memberOf', 'adminCount', 'msDS-UserPasswordExpiryTimeComputed', 'whenCreated')
+
+function ConvertTo-User($Entry) {
+    $get = { param($n) if ($Entry.Attributes.Contains($n) -and $Entry.Attributes[$n].Count) { [string]$Entry.Attributes[$n][0] } else { '' } }
+    # 0 et le maximum d'un entier 64 bits veulent dire « jamais » dans l'annuaire.
+    $day = { param($n, $f) $v = 0L; if ([long]::TryParse((& $get $n), [ref]$v) -and $v -gt 0 -and $v -lt 2650467743999999999) { [DateTime]::FromFileTime($v).ToString($f) } else { '' } }
+    $uac = 0; [void][int]::TryParse((& $get 'userAccountControl'), [ref]$uac)
+    $now = 0; [void][int]::TryParse((& $get 'msDS-User-Account-Control-Computed'), [ref]$now)
+    $groups = @(if ($Entry.Attributes.Contains('memberOf')) {
+        foreach ($g in $Entry.Attributes['memberOf'].GetValues([string])) { if ($g -match '^[^=]+=((?:\\.|[^,\\])+)') { $Matches[1] -replace '\\([,+"\\<>;=#])', '$1' } } })
+    $dn = [string]$Entry.DistinguishedName
+    [pscustomobject]@{
+        Dn = $dn; Login = & $get 'sAMAccountName'; Name = $(if (& $get 'displayName') { & $get 'displayName' } else { & $get 'cn' })
+        Mail = & $get 'mail'; Phone = (@((& $get 'telephoneNumber'), (& $get 'mobile')) | Where-Object { $_ }) -join ' / '
+        Department = & $get 'department'; Title = & $get 'title'; Description = & $get 'description'
+        Ou = (@([regex]::Matches($dn, 'OU=((?:\\.|[^,])+)') | ForEach-Object { $_.Groups[1].Value }) -join ' < ')
+        Disabled = [bool]($uac -band 2); NeverExpires = [bool]($uac -band 0x10000); Locked = [bool]($now -band 0x10)
+        PasswordExpired = [bool]($now -band 0x800000) -and -not ($uac -band 0x10000)
+        MustChange = ((& $get 'pwdLastSet') -eq '0')
+        PasswordSet = & $day 'pwdLastSet' 'yyyy-MM-dd'; PasswordExpires = $(if ($uac -band 0x10000) { '' } else { & $day 'msDS-UserPasswordExpiryTimeComputed' 'yyyy-MM-dd HH:mm' })
+        LastLogon = & $day 'lastLogonTimestamp' 'yyyy-MM-dd'; AccountExpires = & $day 'accountExpires' 'yyyy-MM-dd'; LockedAt = & $day 'lockoutTime' 'yyyy-MM-dd HH:mm'
+        Admin = ((& $get 'adminCount') -eq '1'); Groups = @($groups | Sort-Object)
+    }
+}
+
+function Get-OneUser($Dir, [string]$Dn, [string]$Login) {
+    $r = $Dir.Ldap.SendRequest((New-Object System.DirectoryServices.Protocols.SearchRequest $Dn, '(objectClass=user)', 'Base', $UserAttributes))
+    if ($r.Entries.Count -ne 1) { throw 'Utilisateur introuvable : relisez l''annuaire.' }
+    $u = ConvertTo-User $r.Entries[0]
+    if (-not $Login -or $u.Login -ine $Login) { throw 'Ce compte a changé depuis la dernière lecture : relisez l''annuaire.' }
+    return $u
+}
+
+function Get-DirectoryError($Exception) {
+    $e = $Exception
+    while ($e -and $e -isnot [System.DirectoryServices.Protocols.DirectoryOperationException] -and $e.InnerException) { $e = $e.InnerException }
+    if ($e -is [System.DirectoryServices.Protocols.DirectoryOperationException] -and $e.Response) {
+        $m = [string]$e.Response.ErrorMessage
+        switch ([string]$e.Response.ResultCode) {
+            'InsufficientAccessRights' { return 'Votre compte n''a pas le droit de faire cela sur cet utilisateur. Il faut une délégation dans l''Active Directory, ou un autre compte.' }
+            { $_ -in 'UnwillingToPerform', 'ConstraintViolation' } { if ($m -match '52D|0000202F|0000001F|0000052') { return 'Mot de passe refusé par la stratégie du domaine : longueur, complexité, ou mot de passe déjà utilisé.' } }
+            'NoSuchObject' { return 'Utilisateur introuvable : relisez l''annuaire.' }
+        }
+        return "Refusé par l'annuaire : $($e.Response.ResultCode). $m"
+    }
+    return [string]$e.Message
+}
+
+function Edit-User($Dir, [string]$Dn, [string]$Attribute, $Value) {
+    $m = New-Object System.DirectoryServices.Protocols.DirectoryAttributeModification
+    $m.Name = $Attribute; $m.Operation = 'Replace'; [void]$m.Add($Value)
+    $q = New-Object System.DirectoryServices.Protocols.ModifyRequest
+    $q.DistinguishedName = $Dn; [void]$q.Modifications.Add($m)
+    [void]$Dir.Ldap.SendRequest($q)
+}
+
+function Get-AdUsers($Computer, $A) {
+    'INFO|Lecture des utilisateurs dans l''Active Directory...'
+    $dir = $null
+    try {
+        $dir = Connect-Directory $A
+        $list = New-Object System.Collections.Generic.List[object]
+        $page = New-Object System.DirectoryServices.Protocols.PageResultRequestControl 500
+        do {
+            $q = New-Object System.DirectoryServices.Protocols.SearchRequest $dir.Base, '(&(objectCategory=person)(objectClass=user)(sAMAccountName=*))', 'Subtree', $UserAttributes
+            [void]$q.Controls.Add($page)
+            $r = $dir.Ldap.SendRequest($q)
+            foreach ($e in $r.Entries) { $list.Add((ConvertTo-User $e)) }
+            $back = $r.Controls | Where-Object { $_ -is [System.DirectoryServices.Protocols.PageResultResponseControl] } | Select-Object -First 1
+            $page.Cookie = if ($back) { $back.Cookie } else { New-Object byte[] 0 }
+        } while ($page.Cookie.Length)
+        "OK|$($list.Count) utilisateur(s) lu(s), dont $(@($list | Where-Object { $_.Locked }).Count) verrouillé(s)."
+        'JSON|' + (ConvertTo-Json -InputObject ([pscustomobject]@{ Kind = 'users'; Users = @($list | Sort-Object Name) }) -Depth 4 -Compress)
+    } catch { "ERREUR|$(Get-DirectoryError $_.Exception)" } finally { if ($dir) { $dir.Ldap.Dispose() } }
+}
+
+function Unlock-AdUser($Computer, $A) {
+    $dir = $null
+    try {
+        $dir = Connect-Directory $A
+        $u = Get-OneUser $dir $A.Dn $A.Login
+        if ($u.Locked) {
+            Edit-User $dir $A.Dn 'lockoutTime' '0'
+            $u = Get-OneUser $dir $A.Dn $A.Login
+            if ($u.Locked) { 'ERREUR|Le compte est de nouveau verrouillé : un appareil essaie sans doute un ancien mot de passe (téléphone, lecteur réseau, session oubliée).' } else { "OK|Compte $($u.Login) déverrouillé." }
+        } else { "OK|Le compte $($u.Login) n'est pas verrouillé." }
+        if ($u.Disabled) { 'ATTENTION|Ce compte est désactivé : l''utilisateur ne pourra pas ouvrir de session.' }
+        'JSON|' + (ConvertTo-Json -InputObject ([pscustomobject]@{ Kind = 'user'; User = $u }) -Depth 4 -Compress)
+    } catch { "ERREUR|$(Get-DirectoryError $_.Exception)" } finally { if ($dir) { $dir.Ldap.Dispose() } }
+}
+
+function Reset-AdPassword($Computer, $A) {
+    $dir = $null
+    try {
+        if (-not $A.Password) { throw 'Aucun mot de passe reçu.' }
+        $dir = Connect-Directory $A
+        $u = Get-OneUser $dir $A.Dn $A.Login
+        if ($u.Admin) { throw 'Compte administrateur, ou qui l''a été : son mot de passe ne se change pas d''ici. Utilisez la console Active Directory.' }
+        if (-not $dir.Ldap.SessionOptions.Sealing) { throw 'Connexion à l''annuaire non chiffrée : mot de passe non envoyé.' }
+        Edit-User $dir $A.Dn 'unicodePwd' ([System.Text.Encoding]::Unicode.GetBytes('"' + $A.Password + '"'))
+        "OK|Mot de passe de $($u.Login) changé."
+        # Le mot de passe est déjà changé : la suite ne doit pas faire croire à un échec complet.
+        if ($A.MustChange) {
+            if ($u.NeverExpires) { 'ATTENTION|Ce compte a l''option « Le mot de passe n''expire jamais » : Windows ne demandera pas de le changer.' }
+            else { try { Edit-User $dir $A.Dn 'pwdLastSet' '0' } catch { "ATTENTION|Le changement à la prochaine ouverture de session n'a pas pu être demandé. $(Get-DirectoryError $_.Exception)" } }
+        }
+        if ($A.Unlock -and $u.Locked) { try { Edit-User $dir $A.Dn 'lockoutTime' '0'; 'OK|Compte déverrouillé.' } catch { "ATTENTION|Compte non déverrouillé. $(Get-DirectoryError $_.Exception)" } }
+        if ($u.Disabled) { 'ATTENTION|Ce compte est désactivé : l''utilisateur ne pourra pas ouvrir de session.' }
+        'JSON|' + (ConvertTo-Json -InputObject ([pscustomobject]@{ Kind = 'user'; User = (Get-OneUser $dir $A.Dn $A.Login) }) -Depth 4 -Compress)
+    } catch { "ERREUR|$(Get-DirectoryError $_.Exception)" } finally { if ($dir) { $dir.Ldap.Dispose() } }
+}
+
 function Invoke-ParcAction([string]$Computer, [string]$Action, [string]$ArgsJson) {
     try {
-        if (@('Get-AdComputers', 'Test-Poste', 'Enable-WinRm', 'Disable-WinRm') -notcontains $Action) { throw "Action inconnue : $Action" }
+        if (@('Get-AdComputers', 'Test-Poste', 'Enable-WinRm', 'Disable-WinRm', 'Get-AdUsers', 'Unlock-AdUser', 'Reset-AdPassword') -notcontains $Action) { throw "Action inconnue : $Action" }
         & $Action $Computer (ConvertFrom-Json -InputObject $ArgsJson)
     } catch { "ERREUR|$($_.Exception.Message)" }
     'END|'

@@ -1,0 +1,98 @@
+﻿# Essai réel de la partie Utilisateurs : un service d'annuaire Microsoft (AD LDS) jetable, le même protocole et les mêmes règles qu'un contrôleur de domaine.
+# À lancer sur une machine de test seulement : il installe un rôle Windows et change la stratégie de verrouillage locale.
+$ErrorActionPreference = 'Stop'
+$runner = Join-Path $PSScriptRoot '..\src\ParcToolkit\Scripts\Runner.ps1'
+$script:failed = 0
+Add-Type -AssemblyName System.DirectoryServices.Protocols, System.Security
+function Run([string]$Action, $A = @{}) {
+    $f = [System.IO.Path]::GetTempFileName()
+    $A.Server = 'localhost:50389'; $A.Base = $base
+    [System.IO.File]::WriteAllText($f, (ConvertTo-Json @{ Action = $Action; Computers = @('-'); Args = $A; Throttle = 1; ForceRemote = $false; PsExec = ''; ForcePsExec = $false; Files = @(); Minutes = 5 } -Depth 5))
+    @(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $runner -RequestFile $f)
+}
+function Check([string]$Name, $Lines, [scriptblock]$Test) {
+    $ok = $false; try { $ok = [bool](& $Test) } catch { Write-Host $_ }
+    if ($ok) { Write-Host "OK    $Name" } else { $script:failed++; Write-Host "ECHEC $Name"; $Lines | Select-Object -First 12 | ForEach-Object { Write-Host "      $(([string]$_).Substring(0, [math]::Min(600, ([string]$_).Length)))" } }
+}
+function Json($Lines) { ConvertFrom-Json (($Lines | Where-Object { $_ -match '^PTK\|[^|]*\|JSON\|' } | Select-Object -First 1) -split '\|', 4)[3] }
+function Protect-Text([string]$t) { [Convert]::ToBase64String([System.Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.GetBytes($t), [Text.Encoding]::ASCII.GetBytes('ParcToolkit'), 'CurrentUser')) }
+
+$base = 'O=Essai'
+[void](Install-WindowsFeature ADLDS -IncludeManagementTools)
+$answer = Join-Path $env:TEMP 'ptk-lds.txt'
+Set-Content $answer @"
+[ADAMInstall]
+InstallType=Unique
+InstanceName=PTK
+LocalLDAPPortToListenOn=50389
+LocalSSLPortToListenOn=50636
+NewApplicationPartitionToCreate=$base
+"@
+$p = Start-Process "$env:SystemRoot\ADAM\adaminstall.exe" "/answer:$answer" -Wait -PassThru
+Write-Host "      info : annuaire jetable, code $($p.ExitCode), service $((Get-Service ADAM_PTK -ErrorAction SilentlyContinue).Status)"
+# Schéma complet d'un Active Directory, pour avoir les mêmes attributs que dans un domaine
+$ldif = Get-ChildItem "$env:SystemRoot\ADAM" -Filter 'MS-AdamSchemaW2K8.LDF'
+$o = & "$env:SystemRoot\System32\ldifde.exe" -i -k -s localhost:50389 -c 'CN=Configuration,DC=X' '#ConfigurationNamingContext' -j $env:TEMP -f $ldif.FullName 2>&1
+Write-Host "      info : schéma : $(($o | Select-Object -Last 3) -join ' ')"
+
+$ldap = New-Object System.DirectoryServices.Protocols.LdapConnection 'localhost:50389'
+$ldap.AuthType = 'Negotiate'; $ldap.SessionOptions.ProtocolVersion = 3; $ldap.SessionOptions.Signing = $true; $ldap.SessionOptions.Sealing = $true; $ldap.Bind()
+function Add-Entry([string]$Dn, [hashtable]$Values) {
+    $r = New-Object System.DirectoryServices.Protocols.AddRequest; $r.DistinguishedName = $Dn
+    foreach ($k in $Values.Keys) { [void]$r.Attributes.Add((New-Object System.DirectoryServices.Protocols.DirectoryAttribute $k, $Values[$k])) }
+    [void]$ldap.SendRequest($r)
+}
+$first = 'Ess@i-' + [guid]::NewGuid().ToString('N').Substring(0, 10); $new = 'Mokira-4827-' + [guid]::NewGuid().ToString('N').Substring(0, 6)
+$quoted = { param($t) , [Text.Encoding]::Unicode.GetBytes("`"$t`"") }
+Add-Entry "OU=Compta (é),$base" @{ objectClass = 'organizationalUnit' }
+$dn = "CN=Leroy\, Claire,OU=Compta (é),$base"
+foreach ($u in @(@($dn, 'c.leroy', 'Claire Leroy é'), @("CN=Admin,OU=Compta (é),$base", 'adm', 'Admin'))) {
+    Add-Entry $u[0] @{ objectClass = 'user'; sAMAccountName = $u[1]; displayName = $u[2]; mail = "$($u[1])@exemple.be"; department = 'Comptabilité' }
+    $m = New-Object System.DirectoryServices.Protocols.ModifyRequest $u[0], 'Replace', 'unicodePwd', (& $quoted $first); [void]$ldap.SendRequest($m)
+    $m = New-Object System.DirectoryServices.Protocols.ModifyRequest $u[0], 'Replace', 'msDS-UserAccountDisabled', 'FALSE'; [void]$ldap.SendRequest($m)
+}
+$m = New-Object System.DirectoryServices.Protocols.ModifyRequest "CN=Admin,OU=Compta (é),$base", 'Replace', 'adminCount', '1'; [void]$ldap.SendRequest($m)
+foreach ($g in 'Accès VPN', 'Compta, écriture') { Add-Entry "CN=$($g -replace ',', '\,'),$base" @{ objectClass = 'group'; member = $dn } }
+1..620 | ForEach-Object { Add-Entry "CN=Test $_,$base" @{ objectClass = 'user'; sAMAccountName = "test$_"; displayName = "Test $_" } }
+
+function Test-Login([string]$Password) {
+    $c = New-Object System.DirectoryServices.Protocols.LdapConnection 'localhost:50389'
+    $c.AuthType = 'Basic'; $c.SessionOptions.ProtocolVersion = 3
+    try { $c.Bind((New-Object System.Net.NetworkCredential $dn, $Password)); return $true } catch { return $false } finally { $c.Dispose() }
+}
+function One($l) { (Json $l).Users | Where-Object { $_.Login -eq 'c.leroy' } }
+
+$l = Run 'Get-AdUsers'
+Check 'annuaire : tous les utilisateurs, au-delà d''une page de 500' $l { (Json $l).Users.Count -eq 622 -and $l[-1] -match 'DONE\|OK' }
+$u = One $l
+Check 'annuaire : nom, service, dossier et groupes avec accents et virgules' ($u | Out-String) { $u.Name -eq 'Claire Leroy é' -and $u.Department -eq 'Comptabilité' -and $u.Ou -eq 'Compta (é)' -and $u.Groups.Count -eq 2 -and $u.Groups -contains 'Compta, écriture' -and $u.Groups -contains 'Accès VPN' -and -not $u.Locked -and $u.PasswordSet -eq (Get-Date).ToString('yyyy-MM-dd') }
+Check 'ouverture avec le mot de passe de départ' @() { Test-Login $first }
+
+[void](net accounts /lockoutthreshold:3 /lockoutduration:30 /lockoutwindow:30)
+Restart-Service ADAM_PTK -Force; Start-Sleep -Seconds 5
+1..5 | ForEach-Object { [void](Test-Login 'mauvais') }
+$l = Run 'Get-AdUsers'; $u = One $l
+Check 'compte verrouillé après des erreurs, vu dans la liste' ($u | Out-String) { $u.Locked -and $u.LockedAt -and -not (Test-Login $first) }
+$l = Run 'Unlock-AdUser' @{ Dn = $dn; Login = 'autre' }
+Check 'déverrouillage refusé si l''identifiant ne correspond plus' $l { $l[-1] -match 'DONE\|ERREUR' -and (One (Run 'Get-AdUsers')).Locked }
+$l = Run 'Unlock-AdUser' @{ Dn = $dn; Login = 'c.leroy' }
+Check 'compte déverrouillé pour de vrai' $l { $l[-1] -match 'DONE\|OK' -and -not (Json $l).User.Locked -and (Test-Login $first) }
+
+$l = Run 'Reset-AdPassword' @{ Dn = $dn; Login = 'c.leroy'; Secret = (Protect-Text $new); MustChange = $false; Unlock = $false }
+Check 'nouveau mot de passe accepté, ancien refusé' $l { $l[-1] -match 'DONE\|OK' -and (Test-Login $new) -and -not (Test-Login $first) }
+Check 'mot de passe absent des résultats' $l { -not ($l -match [regex]::Escape($new)) }
+1..5 | ForEach-Object { [void](Test-Login 'mauvais') }
+$l = Run 'Reset-AdPassword' @{ Dn = $dn; Login = 'c.leroy'; Secret = (Protect-Text "$new-2"); MustChange = $false; Unlock = $true }
+Check 'nouveau mot de passe et déverrouillage ensemble' $l { ($l -match 'déverrouillé') -and (Test-Login "$new-2") }
+[void](net accounts /minpwlen:12)
+$l = Run 'Reset-AdPassword' @{ Dn = $dn; Login = 'c.leroy'; Secret = (Protect-Text 'court'); MustChange = $false; Unlock = $false }
+Check 'mot de passe trop court : refus expliqué, ancien gardé' $l { ($l -match 'stratégie du domaine') -and $l[-1] -match 'DONE\|ERREUR' -and (Test-Login "$new-2") }
+$l = Run 'Reset-AdPassword' @{ Dn = $dn; Login = 'c.leroy'; Secret = (Protect-Text "$new-3"); MustChange = $true; Unlock = $false }
+Check 'à changer à la prochaine session' $l { (Json $l).User.MustChange -and $l[-1] -match 'DONE\|OK' }
+$l = Run 'Reset-AdPassword' @{ Dn = "CN=Admin,OU=Compta (é),$base"; Login = 'adm'; Secret = (Protect-Text "$new-4"); MustChange = $false; Unlock = $false }
+Check 'compte administrateur protégé' $l { ($l -match 'administrateur') -and $l[-1] -match 'DONE\|ERREUR' }
+$l = Run 'Unlock-AdUser' @{ Dn = "CN=Absent,$base"; Login = 'absent' }
+Check 'utilisateur disparu : message clair' $l { ($l -match 'introuvable') -and $l[-1] -match 'DONE\|ERREUR' }
+
+if ($script:failed) { Write-Host "$script:failed échec(s)"; exit 1 }
+exit 0

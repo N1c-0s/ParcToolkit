@@ -60,16 +60,18 @@ public partial class MainWindow : Window
         _pages["Bornes Wi-Fi"] = new DevicePage(this, "Bornes Wi-Fi", new[] { "Borne Wi-Fi" }, "borne Wi-Fi", false, false, ("Chercher sur le réseau", "Détecter les bornes Wi-Fi"));
         _pages["Switchs"] = new SwitchPage(this);
         _pages["Serveurs"] = new ServerPage(this);
+        _pages["Utilisateurs"] = new UsersPage(this);
         _pages["Logiciels"] = new SoftwarePage(this);
         _pages["Scripts"] = new ScriptPage(this);
+        _pages["Nouveau PC"] = new SetupPage(this);
         _pages["Rapport"] = new ReportPage(this);
         _pages["Maintenance"] = new MaintenancePage(this);
         _pages["Journal"] = new JournalPage(this);
         _pages["Réglages"] = new SettingsPage(this);
         foreach (var (group, pages) in new[] {
-            ("Parc", new[] { "Parc", "Relevé du matin", "Fiche", "Serveurs" }),
+            ("Parc", new[] { "Parc", "Relevé du matin", "Fiche", "Utilisateurs", "Serveurs" }),
             ("Réseau", new[] { "Imprimantes", "Téléphones IP", "Caméras", "Bornes Wi-Fi", "Switchs", "Scanner" }),
-            ("Outils", new[] { "Logiciels", "Maintenance", "Scripts", "Rapport", "Journal", "Réglages" }) })
+            ("Outils", new[] { "Nouveau PC", "Logiciels", "Maintenance", "Scripts", "Rapport", "Journal", "Réglages" }) })
         {
             Nav.Items.Add(new ListBoxItem { Content = group, IsEnabled = false, Focusable = false });
             foreach (var n in pages) Nav.Items.Add(Ui.Named(new ListBoxItem { Content = NavLabel(n), Tag = n }, n));
@@ -153,6 +155,9 @@ public partial class MainWindow : Window
     public void OpenFiche(Poste p) { ((FichePage)_pages["Fiche"]).Show(p); ShowPage("Fiche"); }
 
     public void OpenDevice(NetDevice d) { ((FichePage)_pages["Fiche"]).Show(d); ShowPage("Fiche"); }
+    public void OpenUser(string login) { ((UsersPage)_pages["Utilisateurs"]).Find(login); ShowPage("Utilisateurs"); }
+    public ScriptPage Scripts => (ScriptPage)_pages["Scripts"];
+    public void AddPoste() => ((ParcPage)_pages["Parc"]).Add();
     public ScannerPage Scanner => (ScannerPage)_pages["Scanner"];
     public bool IsBusy => _cts != null;
 
@@ -228,6 +233,9 @@ public partial class MainWindow : Window
     // ---------------------------------------------------------------- Exécution
     public List<Poste> Checked => Store.Postes.Where(p => p.Checked).ToList();
 
+    /// <summary>Résultat de la dernière action, par poste : OK, ATTENTION, ERREUR ou ARRÊTÉE, et la dernière ligne utile.</summary>
+    public Dictionary<string, (string Status, string Detail)> Results { get; } = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Lance une action sur des postes en parallèle. record : l'inscrire au journal.</summary>
     /// <returns>true si l'action est allée au bout sans être arrêtée.</returns>
     public async Task<bool> RunAsync(string title, string engine, IReadOnlyList<string> computers, object args, bool record, int? throttle = null, IReadOnlyList<string>? files = null, int? minutes = null)
@@ -253,6 +261,7 @@ public partial class MainWindow : Window
             }
         }
         _via.Clear();
+        Results.Clear();
         _cts = new CancellationTokenSource();
         Busy(true);
         var done = 0;
@@ -261,6 +270,7 @@ public partial class MainWindow : Window
         void Progress() => BusyText.Text = computers.Count == 1 ? title + "…" : $"{title} : {done} / {computers.Count}";
         void Record(string pc, string status, string details)
         {
+            Results[pc] = (status, details);
             if (record) Store.AddJournal(new JournalEntry { Time = DateTime.Now, Technician = Store.Settings.Technician, Computer = pc, Action = title, Status = status, Details = details });
         }
         Progress();
@@ -486,6 +496,68 @@ public partial class MainWindow : Window
         if (await RunAsync(title, "Set-RemoteDesktop", names, new { Enable = enable, Addresses = addr }, true)) await RunAsync("Test de connexion", "Test-Poste", names, new { }, false, 24);
     }
 
+    /// <summary>Allume des postes par le réseau, par groupes de cinq, puis attend qu'ils répondent.</summary>
+    public async Task WakeAsync(IReadOnlyList<Poste> l)
+    {
+        if (l.Count == 0) { MessageBox.Show(this, "Cochez au moins un poste dans la page Parc.", "Parc Toolkit"); return; }
+        var unknown = l.Where(p => Store.MacsOf(p).Count == 0).ToList();
+        foreach (var p in unknown) AddLog(LogLevel.Attention, "Adresse MAC inconnue : il faut un inventaire ou un scan quand le poste est allumé.", p.Name);
+        var known = l.Except(unknown).ToList();
+        if (known.Count == 0) { MessageBox.Show(this, "L'adresse MAC de ces postes n'est pas connue.\n\nFaites un inventaire quand ils sont allumés : l'application s'en souviendra.", "Réveiller", MessageBoxButton.OK, MessageBoxImage.Information); return; }
+        if (ConfirmDialog.Ask(this, "Réveiller", "Un signal d'allumage est envoyé par le réseau. Sans danger : un PC déjà allumé l'ignore.\nMarche sur les PC branchés par câble et réglés pour cela (Maintenance, « Autoriser le réveil par le réseau »), pas en Wi-Fi." + (known.Count > 5 ? "\nPar groupes de 5, pour ne pas tout démarrer d'un coup." : ""), known.Select(p => p.Name).ToList(), false) is not { } names) return;
+        var targets = known.Where(p => names.Contains(p.Name)).ToList();
+        var mine = WakePlan.MyNets();
+        var hosts = Store.Postes.Select(p => new WakeHost(p.Name, p.Ip, p.State switch { "Prêt" => 2, "WinRM fermé" => 1, _ => 0 }, p.Inventory?.Laptop == true)).ToList();
+        var sent = new List<Poste>();
+        void Note(Poste p, string status, string text)
+        {
+            AddLog(status == "OK" ? LogLevel.Ok : status == "ERREUR" ? LogLevel.Erreur : LogLevel.Attention, text, p.Name);
+            Store.AddJournal(new JournalEntry { Time = DateTime.Now, Technician = Store.Settings.Technician, Computer = p.Name, Action = "Réveiller", Status = status, Details = text });
+        }
+        foreach (var group in targets.Chunk(5))
+        {
+            // Adresse inconnue : on essaie depuis ce PC, sans promettre.
+            foreach (var net in group.GroupBy(p => p.Ip.Length == 0 || WakePlan.InNets(p.Ip, mine) ? "" : p.Ip[..p.Ip.LastIndexOf('.')]))
+            {
+                var relays = net.Key.Length == 0 ? new List<string> { Environment.MachineName } : WakePlan.Relays(net.First().Ip, hosts, names).Take(3).ToList();
+                if (relays.Count == 0) { foreach (var p in net) Note(p, "ERREUR", $"Aucun poste allumé connu dans son réseau ({net.Key}.x) pour envoyer le signal. Testez la connexion d'un PC de ce réseau, puis réessayez."); continue; }
+                var macs = net.SelectMany(Store.MacsOf).Distinct().ToList();
+                var ok = false;
+                foreach (var relay in relays)
+                {
+                    if (!await RunAsync("Signal de réveil", "Send-Wake", new[] { relay }, new { Macs = macs }, false)) return;
+                    if (ok = Results.TryGetValue(relay, out var res) && res.Status is "OK" or "ATTENTION") break;
+                }
+                if (ok) sent.AddRange(net); else foreach (var p in net) Note(p, "ERREUR", "Le signal n'a pas pu être envoyé.");
+            }
+            if (group.Length == 5 && sent.Count < targets.Count) await Task.Delay(TimeSpan.FromSeconds(10));
+        }
+        if (sent.Count == 0) return;
+        var up = new HashSet<Poste>();
+        var end = DateTime.Now.AddMinutes(4);
+        var finished = await RunLocalAsync("Attente du démarrage", async (progress, ct) =>
+        {
+            while (up.Count < sent.Count && DateTime.Now < end && !ct.IsCancellationRequested)
+            {
+                progress.Report($"{up.Count} allumé(s) sur {sent.Count}");
+                await Parallel.ForEachAsync(sent.Where(p => !up.Contains(p)).ToList(), new ParallelOptions { MaxDegreeOfParallelism = 16 }, async (p, _) =>
+                {
+                    var ok = false;
+                    try { using var ping = new System.Net.NetworkInformation.Ping(); ok = (await ping.SendPingAsync(p.Name, 1500)).Status == System.Net.NetworkInformation.IPStatus.Success; }
+                    catch (System.Net.NetworkInformation.PingException) { }
+                    // Beaucoup de pare-feu refusent le ping : un partage de fichiers ouvert suffit.
+                    if (!ok) ok = await AdminShare.ReachableAsync(p.Name, CancellationToken.None);
+                    if (ok) lock (up) up.Add(p);
+                });
+                if (up.Count < sent.Count) try { await Task.Delay(8000, ct); } catch (TaskCanceledException) { }
+            }
+            return (up.Count == sent.Count ? "OK" : "ATTENTION", $"{up.Count} poste(s) allumé(s) sur {sent.Count}.");
+        }, false);
+        foreach (var p in up) Note(p, "OK", "Allumé.");
+        foreach (var p in sent.Except(up)) Note(p, "ATTENTION", finished ? "Pas de réponse après 4 minutes. À vérifier : câble branché, réveil permis dans le BIOS, réglage « Autoriser le réveil par le réseau »." : "Attente arrêtée avant sa réponse.");
+        if (up.Count > 0 && finished) await RunAsync("Test de connexion", "Test-Poste", up.Select(p => p.Name).ToList(), new { }, false, 24);
+    }
+
     /// <summary>Copie de fichiers vers plusieurs postes, par C$ : WinRM n'est pas nécessaire.</summary>
     public async Task SendFilesAsync(IReadOnlyList<Poste> l)
     {
@@ -551,6 +623,7 @@ public partial class MainWindow : Window
                 AddLog(LogLevel.Ok, $"{n} nouvelle(s) fiche(s).");
                 return;
             }
+            if (kind is "users" or "user") { Data?.Invoke(computer, kind, j); return; }
             if (Store.Find(computer) is not { } poste) return;
             if (kind == "test")
             {
@@ -692,7 +765,11 @@ public partial class MainWindow : Window
         ShowPage("Maintenance"); await Shot("10-maintenance");
         ShowPage("Journal"); await Shot("11-journal");
         ShowPage("Réglages"); await Shot("12-reglages");
-        OpenLog(true); ShowPage("Parc"); await Shot("28-journal-deplie");
+        OpenLog(true); ShowPage("Parc"); await Shot("28-journal-deplie"); OpenLog(false);
+        ShowPage("Utilisateurs"); await Shot("29-utilisateurs");
+        ShowPage("Nouveau PC"); await Shot("30-nouveau-pc");
+        ((SetupPage)_pages["Nouveau PC"]).ShowDemoResults(); await Shot("31-nouveau-pc-bilan");
+        PasswordDialog.Preview(this, Path.Combine(dir, "32-mot-de-passe.png"));
         Application.Current.Shutdown();
     }
 }
