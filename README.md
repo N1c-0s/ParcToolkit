@@ -18,7 +18,7 @@ Application Windows pour gérer un parc de postes du domaine par WinRM, sans age
 
 L'exécutable n'est pas signé : SmartScreen peut demander « Informations complémentaires » > « Exécuter quand même ».
 
-## Ce que fait la version 0.7
+## Ce que fait la version 0.8
 
 | Page | Contenu |
 |---|---|
@@ -32,7 +32,10 @@ L'exécutable n'est pas signé : SmartScreen peut demander « Informations compl
 | Switchs | Ports, VLAN, PoE, appareil branché, ports libres depuis N jours, en SNMP v2c ou v3 lecture seule ; commandes Cisco prêtes à coller |
 | Maintenance | Erreurs 24 h, fichiers temporaires, spouleur, DISM + SFC, DNS, GPO, message, redémarrage |
 | Fiche, onglet Office | Moteur d'OfficeToolkit : diagnostic, réinitialisation d'Outlook, identifiants Microsoft 365, licences, caches Teams et Office, réglages Voltn et WebDAV, réparation, mise à jour, désinstallation complète avec simulation, restauration. Pour l'utilisateur connecté ou un autre. La plupart existent aussi dans Maintenance, sur plusieurs postes |
+| Utilisateurs | Comptes de l'Active Directory : verrouillés, mots de passe expirés ou bientôt, groupes, poste utilisé ; déverrouiller, donner un nouveau mot de passe. La liste reste en mémoire |
 | Serveurs | Lecture seule : vue d'ensemble dessinée (hôtes, VM, chemin des copies, NAS), rôles, disques, services automatiques arrêtés, VM Hyper-V et points de contrôle oubliés, tâches Robocopy (résultat, mode miroir), logiciels de sauvegarde vus, NAS QNAP ou Synology en SNMP (place, disques) |
+| Nouveau PC | Profils d'étapes (logiciels, AnyDesk, scripts, réglages, mises à jour) lancées dans l'ordre sur les PC cochés, puis un bilan par PC. Le PC doit déjà être dans le domaine |
+| Réveiller | Depuis Parc ou la fiche : allume un PC par le réseau (Wake-on-LAN), par groupes de 5, puis vérifie qu'il répond |
 | Logiciels | Quel poste a quel logiciel et quelle version, ou qui ne l'a pas ; installer un MSI ou un EXE ; désinstaller |
 | Installer AnyDesk | Depuis la fiche ou Parc : installe votre MSI ou EXE sans fenêtre et règle le mot de passe d'accès. S'il est déjà installé, seul le mot de passe change |
 | Scripts | Vos scripts PowerShell, lancés sur les postes cochés |
@@ -54,10 +57,17 @@ L'exécutable n'est pas signé : SmartScreen peut demander « Informations compl
 - **Identifiant AnyDesk** : lu par `C$` ou par l'inventaire. Seuls l'identifiant et l'alias sont lus, jamais le mot de passe.
 - **Secours PsExec** : si WinRM est fermé, l'application propose de lancer la même action par PsExec. Le code et le résultat passent par un dossier `C:\Windows\ParcToolkit-…` réservé aux administrateurs, supprimé à la fin.
 
+### Réveiller un PC
+
+- Le PC doit être branché par câble, réglé une fois (Maintenance, « Autoriser le réveil par le réseau »), et le « Wake on LAN » permis dans son BIOS. L'application ne peut pas vérifier le BIOS.
+- Son adresse MAC doit être connue : un inventaire fait quand il est allumé suffit.
+- Le signal ne traverse pas les routeurs. Pour un autre réseau, l'application le fait envoyer par un PC allumé de ce réseau (même début d'adresse, sur trois nombres). Rien n'est ouvert vers Internet.
+
 ## Sécurité
 
 - Authentification Kerberos avec le compte qui lance l'application. Aucun mot de passe Windows enregistré. Les secrets SNMP sont chiffrés avec le compte Windows qui les saisit (DPAPI).
 - Verrouillage : à l'ouverture, puis après 15 minutes sans clavier ni souris (Réglages). On déverrouille avec Windows Hello (PIN, empreinte, visage) ou le mot de passe Windows de la session, contrôlé par Windows. Trois mots de passe faux ferment l'application. Une action en cours continue. Lancée avec un autre compte (Maj + clic droit), l'application ne redemande rien à l'ouverture. Cela protège un PC laissé ouvert, sans remplacer le verrouillage de Windows (Windows + L).
+- Annuaire : connexion signée et chiffrée au contrôleur de domaine, avec le compte qui lance l'application et ses droits, rien de plus. Un nouveau mot de passe est chiffré entre l'application et son moteur, et n'est jamais écrit dans le journal. Les comptes administrateurs sont refusés.
 - PsExec sert à activer ou désactiver WinRM, et de secours quand WinRM est fermé. Il est téléchargé chez Microsoft après accord, et sa signature est contrôlée avant chaque usage.
 - WinRM activé par l'application n'accepte que les adresses d'administration (pare-feu du poste).
 - Toute action qui modifie un poste montre son effet et la liste des postes, et propose un essai sur un seul poste.
@@ -86,6 +96,7 @@ Configuration ordinateur > Stratégies :
 - `tests/Test-Engine.ps1` : essai réel du moteur, lancé à chaque compilation. **Il programme puis annule un redémarrage et change le pare-feu WinRM : à lancer sur une machine de test seulement.**
 
 - `src/ParcToolkit/Network` : SNMP, lecture des switchs et nmap, repris de ScanTool.
+- `tests/Test-Directory.ps1` : utilisateurs, essayés sur un service d'annuaire Microsoft jetable (AD LDS). **Installe un rôle Windows et change la stratégie de verrouillage : machine de test seulement.** Pas encore essayé sur un vrai contrôleur de domaine.
 - `tests/Lock` : déverrouillage par mot de passe, essayé avec un compte local jetable. **Le code PIN et l'empreinte ne peuvent pas être essayés à la compilation.**
 - `tests/Network` : switch **simulé** rejoué en SNMP. Avec un relevé réel : `dotnet run --project tests/Network -- releve-switch.txt`. **La lecture des switchs n'a pas encore été essayée sur du vrai matériel.**
 
