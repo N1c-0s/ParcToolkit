@@ -86,7 +86,7 @@ function Test-Login([string]$Password) {
     try { $c.Bind((New-Object System.Net.NetworkCredential $dn, $Password)); return $true }
     catch {
         $e = $_.Exception; while ($e.InnerException -and $e -isnot [System.DirectoryServices.Protocols.DirectoryException]) { $e = $e.InnerException }
-        $code = if ($e -is [System.DirectoryServices.Protocols.LdapException]) { $e.ErrorCode } else { [int]$e.Response.ResultCode }
+        $code = if ($e -is [System.DirectoryServices.Protocols.LdapException]) { $e.ErrorCode } elseif ($e.Response) { [int]$e.Response.ResultCode } elseif ($e.Message -match 'Strong authentication') { 8 } else { 0 }
         $script:why = "code $code : $($e.Message)"
         if ($code -notin 8, 49) { throw "Réponse inattendue de l'annuaire, $script:why" }
         return $code -eq 8
