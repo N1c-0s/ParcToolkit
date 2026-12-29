@@ -66,6 +66,8 @@ function One($l) { (Json $l).Users | Where-Object { $_.Login -eq 'c.leroy' } }
 
 $l = Run 'Get-AdUsers'
 Check 'annuaire : tous les utilisateurs, au-delà d''une page de 500' $l { (Json $l).Users.Count -eq 622 -and $l[-1] -match 'DONE\|OK' }
+(Json $l).Users | Where-Object { $_.Login -notlike 'test*' } | ForEach-Object { Write-Host "      info : $(ConvertTo-Json $_ -Compress)" }
+Write-Host "      info : $(ConvertTo-Json (Json $l).Users[5] -Compress)"
 $u = One $l
 Check 'annuaire : nom, service, dossier et groupes avec accents et virgules' ($u | Out-String) { $u.Name -eq 'Claire Leroy é' -and $u.Department -eq 'Comptabilité' -and $u.Ou -eq 'Compta (é)' -and $u.Groups.Count -eq 2 -and $u.Groups -contains 'Compta, écriture' -and $u.Groups -contains 'Accès VPN' -and -not $u.Locked -and $u.PasswordSet -eq (Get-Date).ToString('yyyy-MM-dd') }
 Check 'ouverture avec le mot de passe de départ' @() { Test-Login $first }
