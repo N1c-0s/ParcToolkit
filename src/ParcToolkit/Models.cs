@@ -82,17 +82,17 @@ public sealed class ServerInfo
     public List<Alert> Alerts()
     {
         var l = new List<Alert>();
-        foreach (var d in PhysicalDisks.Where(d => d.Health.Length > 0 && d.Health != "Healthy")) l.Add(new("error", $"Disque {d.Name} : état {d.Health}"));
-        foreach (var d in Disks.Where(d => d.FreeGB / d.SizeGB < 0.10 || d.FreeGB < 10)) l.Add(new(d.FreeGB < 5 || d.FreeGB / d.SizeGB < 0.03 ? "error" : "warn", $"{d.Letter} presque plein : {d.FreeGB:0.#} Go libres"));
+        foreach (var d in PhysicalDisks.Where(d => d.Health.Length > 0 && d.Health != "Healthy")) l.Add(new("error", $"Disque {d.Name} : état {d.Health}", Short: "Disque à remplacer"));
+        foreach (var d in Disks.Where(d => d.FreeGB / d.SizeGB < 0.10 || d.FreeGB < 10)) l.Add(new(d.FreeGB < 5 || d.FreeGB / d.SizeGB < 0.03 ? "error" : "warn", $"{d.Letter} presque plein : {d.FreeGB:0.#} Go libres", Short: $"{d.Letter} presque plein"));
         foreach (var c in Copies)
         {
-            if (!c.Enabled) l.Add(new("warn", $"Copie « {c.Name} » désactivée"));
-            else if (c.Failed) l.Add(new("error", $"Copie « {c.Name} » en échec le {c.LastRun}"));
-            else if (DateTime.TryParse(c.LastRun, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) && (DateTime.Now - d).TotalDays > 8) l.Add(new("warn", $"Copie « {c.Name} » pas lancée depuis {(int)(DateTime.Now - d).TotalDays} jours"));
+            if (!c.Enabled) l.Add(new("warn", $"Copie « {c.Name} » désactivée", Short: "Copie désactivée"));
+            else if (c.Failed) l.Add(new("error", $"Copie « {c.Name} » en échec le {c.LastRun}", Short: "Copie en échec"));
+            else if (DateTime.TryParse(c.LastRun, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) && (DateTime.Now - d).TotalDays > 8) l.Add(new("warn", $"Copie « {c.Name} » pas lancée depuis {(int)(DateTime.Now - d).TotalDays} jours", Short: "Copie en retard"));
         }
-        foreach (var v in Vms.Where(v => v.OldCheckpoint)) l.Add(new("warn", $"VM {v.Name} : point de contrôle du {v.OldestCheckpoint}"));
-        if (StoppedServices.Count > 0) l.Add(new("warn", $"{StoppedServices.Count} service(s) automatique(s) arrêté(s) : {string.Join(", ", StoppedServices.Take(3))}{(StoppedServices.Count > 3 ? "…" : "")}"));
-        if (RebootPending) l.Add(new("warn", "Redémarrage en attente"));
+        foreach (var v in Vms.Where(v => v.OldCheckpoint)) l.Add(new("warn", $"VM {v.Name} : point de contrôle du {v.OldestCheckpoint}", Short: "Point de contrôle"));
+        if (StoppedServices.Count > 0) l.Add(new("warn", $"{StoppedServices.Count} service(s) automatique(s) arrêté(s) : {string.Join(", ", StoppedServices.Take(3))}{(StoppedServices.Count > 3 ? "…" : "")}", Short: "Service arrêté"));
+        if (RebootPending) l.Add(new("warn", "Redémarrage en attente", Short: "À redémarrer"));
         return l.OrderBy(a => a.Kind == "error" ? 0 : 1).ToList();
     }
 }
@@ -101,7 +101,8 @@ public sealed class ServiceItem { public string Name { get; set; } = ""; public 
 public sealed class ProcessItem { public int Id { get; set; } public string Name { get; set; } = ""; public double MemoryMB { get; set; } public double CpuSec { get; set; } }
 
 /// <param name="Daily">À voir dans le relevé du matin ; les autres points restent dans la fiche.</param>
-public sealed record Alert(string Kind, string Text, bool Daily = true);
+/// <summary>Point à voir. Code : ce que la fiche peut proposer ; Short : texte de la pastille ; Detail : explication.</summary>
+public sealed record Alert(string Kind, string Text, bool Daily = true, string Code = "", string Short = "", string Detail = "");
 
 public sealed class Inventory
 {
@@ -113,6 +114,10 @@ public sealed class Inventory
     public string Bios { get; set; } = "";
     public string Cpu { get; set; } = "";
     public double RamGB { get; set; }
+    /// <summary>Mémoire libre au moment de l'inventaire ; null si elle n'a pas été lue.</summary>
+    public double? RamFreeGB { get; set; }
+    /// <summary>Fichiers temporaires de plus de 7 jours ; null si non mesuré.</summary>
+    public double? TempMB { get; set; }
     public bool Laptop { get; set; }
     public bool Server { get; set; }
     public string Os { get; set; } = "";
@@ -142,16 +147,16 @@ public sealed class Inventory
         var l = new List<Alert>();
         var read = Day(Date) ?? DateTime.Now;
         foreach (var d in PhysicalDisks.Where(d => d.Health.Length > 0 && d.Health != "Healthy"))
-            l.Add(new("error", $"Disque {d.Name} : état {d.Health}, sauvegarder et remplacer"));
+            l.Add(new("error", $"Disque {d.Name} : état {d.Health}, sauvegarder et remplacer", Code: "phys", Short: "Disque à remplacer", Detail: $"{d.Name} : Windows le signale « {d.Health} ». Sauvegardez avant toute chose."));
         foreach (var d in Disks.Where(d => d.SizeGB > 0 && (d.FreeGB / d.SizeGB < 0.10 || d.FreeGB < 10)))
-            l.Add(new(d.FreeGB < 5 ? "error" : "warn", $"{d.Letter} presque plein : {d.FreeGB:0.#} Go libres"));
-        if (!Server && Antivirus.Count > 0 && !Antivirus.Any(a => a.Active)) l.Add(new("error", "Aucun antivirus actif"));
-        foreach (var a in Antivirus.Where(a => a.Active && !a.UpToDate)) l.Add(new("warn", $"{a.Name} : signatures anciennes"));
-        if (Os.Contains("Windows 10") && !Os.Contains("LTSC")) l.Add(new("warn", "Windows 10 : support standard terminé le 14/10/2025", false));
-        if (Laptop && BitLocker == "Désactivé") l.Add(new("warn", "Portable sans BitLocker actif", false));
-        if (RebootPending) l.Add(new("warn", "Redémarrage en attente"));
-        if (!Server && Day(LastBoot) is DateTime b && (read - b).TotalDays > 30) l.Add(new("warn", $"Pas redémarré depuis {(int)(read - b).TotalDays} jours"));
-        if (Day(LastUpdate) is DateTime u && (read - u).TotalDays > 60) l.Add(new("warn", $"Dernière mise à jour Windows : {u:dd/MM/yyyy}", false));
+            l.Add(new(d.FreeGB < 5 ? "error" : "warn", $"{d.Letter} presque plein : {d.FreeGB:0.#} Go libres", Code: d.Letter == "C:" ? "disk" : "data", Short: $"{d.Letter} presque plein", Detail: $"{d.FreeGB:0.#} Go libres sur {d.SizeGB:0}." + (d.Letter == "C:" && TempMB > 100 ? $" {TempMB / 1024:0.#} Go de fichiers temporaires à récupérer." : "")));
+        if (!Server && Antivirus.Count > 0 && !Antivirus.Any(a => a.Active)) l.Add(new("error", "Aucun antivirus actif", Code: "av", Short: "Sans antivirus", Detail: "Aucune protection en marche d'après Windows."));
+        foreach (var a in Antivirus.Where(a => a.Active && !a.UpToDate)) l.Add(new("warn", $"{a.Name} : signatures anciennes", Code: "sig", Short: "Antivirus ancien", Detail: "Les signatures ne sont plus à jour."));
+        if (Os.Contains("Windows 10") && !Os.Contains("LTSC")) l.Add(new("warn", "Windows 10 : support standard terminé le 14/10/2025", false, "win10", "Windows 10", "Plus de mises à jour de sécurité gratuites depuis le 14/10/2025."));
+        if (Laptop && BitLocker == "Désactivé") l.Add(new("warn", "Portable sans BitLocker actif", false, "bitlocker", "Sans BitLocker", "Le disque est lisible en cas de vol."));
+        if (RebootPending) l.Add(new("warn", "Redémarrage en attente", Code: "reboot", Short: "À redémarrer", Detail: "Une installation attend le redémarrage du poste."));
+        if (!Server && Day(LastBoot) is DateTime b && (read - b).TotalDays > 30) l.Add(new("warn", $"Pas redémarré depuis {(int)(read - b).TotalDays} jours", Code: "uptime", Short: "À redémarrer", Detail: $"Dernier démarrage le {b:dd/MM/yyyy}."));
+        if (Day(LastUpdate) is DateTime u && (read - u).TotalDays > 60) l.Add(new("warn", $"Dernière mise à jour Windows : {u:dd/MM/yyyy}", false, "update", "Mises à jour", "Aucune mise à jour installée depuis plus de deux mois."));
         return l.OrderBy(a => a.Kind == "error" ? 0 : 1).ToList();
     }
 }
@@ -195,6 +200,36 @@ public sealed class Poste : INotifyPropertyChanged
         set { if (_checked == value) return; _checked = value; PropertyChanged?.Invoke(this, new(nameof(Checked))); CheckedChanged?.Invoke(); }
     }
     public static event Action? CheckedChanged;
+
+    // ---------------------------------------------------------------- Ce que la liste affiche
+    IEnumerable<Alert> Urgent => (Server?.Alerts() ?? DailyAlerts).OrderBy(a => a.Kind == "error" ? 0 : 1);
+    /// <summary>err : à réparer, warn : à voir, ok : prêt, none : non testé ou injoignable, off : éteint.</summary>
+    [JsonIgnore] public string Level => State is "Hors ligne" or "Inconnu du DNS" ? "off" : Urgent.FirstOrDefault()?.Kind switch { "error" => "err", "warn" => "warn", _ => State == "Accès refusé" ? "warn" : State is "Prêt" or "WinRM fermé" ? "ok" : "none" };
+    [JsonIgnore] public int LevelRank => Array.IndexOf(new[] { "err", "warn", "ok", "none", "off" }, Level);
+    [JsonIgnore] public string StateText
+    {
+        get
+        {
+            if (Level is "off") return State == "Hors ligne" ? "Éteint" : State;
+            var l = Urgent.ToList();
+            if (l.Count == 0) return Level == "ok" ? "Prêt" : State;
+            var t = l[0].Short.Length > 0 ? l[0].Short : l[0].Text;
+            return (t.Length > 24 ? t[..23] + "…" : t) + (l.Count > 1 ? $" (+{l.Count - 1})" : "");
+        }
+    }
+    /// <summary>Remarque neutre : WinRM fermé n'est pas une panne, l'application passe par PsExec.</summary>
+    [JsonIgnore] public string SideText => SameIp.Length > 0 ? "DNS à vérifier" : State == "WinRM fermé" ? "par PsExec" : "";
+    [JsonIgnore] public string UserShort => User.Split('\\')[^1];
+    [JsonIgnore] public System.Windows.Media.ImageSource Icon => Views.Art.Small(this);
+    [JsonIgnore] public string OsShort => OsText.Replace("Professionnel", "Pro").Replace("Professional", "Pro").Replace("Entreprise", "Ent.").Replace("Enterprise", "Ent.").Replace(" Standard", "").Replace(" Datacenter", "");
+    /// <summary>« 11 », « 10 », ou l'année d'un serveur.</summary>
+    [JsonIgnore] public string OsTile => System.Text.RegularExpressions.Regex.Match(OsText, @"Server\D*20(\d\d)|Windows (\d+)") is { Success: true } m ? m.Groups[1].Value + m.Groups[2].Value : "?";
+    [JsonIgnore] public System.Windows.Media.Brush OsColor => Views.Art.Color(Level is "off" or "none" || OsTile == "?" ? "#5B6D80" : IsServer ? "#4B3FA3" : OsTile == "11" ? "#0B66C3" : "#2F6F96");
+    DiskInfo? SystemDisk => (Inventory?.Disks.Count > 0 ? Inventory.Disks : Server?.Disks)?.FirstOrDefault(d => d.Letter == "C:");
+    [JsonIgnore] public double DiskUsed => SystemDisk is { SizeGB: > 0 } d ? Math.Max(1, 100 * (d.SizeGB - d.FreeGB) / d.SizeGB) : 0;
+    [JsonIgnore] public bool DiskLow => SystemDisk is { SizeGB: > 0 } d && (d.FreeGB / d.SizeGB < 0.10 || d.FreeGB < 10);
+    [JsonIgnore] public string DiskText => SystemDisk is { } d ? $"{d.FreeGB:0} Go" : "Pas d'inventaire";
+    [JsonIgnore] public string DiskTip => SystemDisk is { } d ? $"C: {d.FreeGB:0.#} Go libres sur {d.SizeGB:0}" : "Lancez un inventaire pour connaître le disque.";
 
     [JsonIgnore] public int AlertCount => Inventory?.Alerts().Count ?? 0;
     /// <summary>Autres postes à qui le DNS donne la même adresse : au moins un enregistrement est périmé.</summary>

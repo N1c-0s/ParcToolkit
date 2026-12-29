@@ -1,7 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <!-- Windows 10 1809 au minimum : Windows Hello (code PIN, empreinte) pour déverrouiller l'application -->
+    <TargetFramework>net8.0-windows10.0.17763.0</TargetFramework>
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
@@ -9,7 +10,7 @@
     <AssemblyName>ParcToolkit</AssemblyName>
     <RootNamespace>ParcToolkit</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.6.0</Version>
+    <Version>0.7.0</Version>
     <Product>Parc Toolkit</Product>
     <Description>Gestion d'un parc Windows par WinRM</Description>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>

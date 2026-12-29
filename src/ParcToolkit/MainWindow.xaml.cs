@@ -28,6 +28,8 @@ public partial class MainWindow : Window
     CancellationTokenSource? _cts;
     /// <summary>Secours par PsExec accepté pour cette session.</summary>
     bool _fallback;
+    readonly LockView _lock;
+    bool _closing;
     /// <summary>Postes joints par PsExec pendant l'action en cours : WinRM y reste fermé.</summary>
     readonly HashSet<string> _via = new(StringComparer.OrdinalIgnoreCase);
 
@@ -40,8 +42,12 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         var v = Assembly.GetExecutingAssembly().GetName().Version;
+        Logo.Source = Art.Logo;
         VersionText.Text = $"Version {v?.ToString(3)}" + (App.Demo ? " · démonstration" : "");
-        AccountText.Text = $"Compte utilisé :\n{Environment.UserDomainName}\\{Environment.UserName}";
+        AccountText.Text = App.Demo ? @"EXEMPLE\admin.demo" : SessionLock.Account;
+        AccountText.ToolTip = "Compte utilisé : " + AccountText.Text;
+        LockButton.Content = NavLabel("Verrouiller");
+        LockHost.Content = _lock = new LockView(this);
         LogList.ItemsSource = _log;
 
         _pages["Parc"] = new ParcPage(this);
@@ -60,15 +66,26 @@ public partial class MainWindow : Window
         _pages["Maintenance"] = new MaintenancePage(this);
         _pages["Journal"] = new JournalPage(this);
         _pages["Réglages"] = new SettingsPage(this);
-        foreach (var n in new[] { "Parc", "Relevé du matin", "Fiche", "Serveurs", "Logiciels", "Maintenance", "Scripts", "-", "Scanner", "Imprimantes", "Téléphones IP", "Caméras", "Bornes Wi-Fi", "Switchs", "-", "Rapport", "Journal", "Réglages" })
-            Nav.Items.Add(n == "-" ? new ListBoxItem { IsEnabled = false, Focusable = false } : new ListBoxItem { Content = n, Tag = n });
-        Nav.SelectedIndex = 0;
+        foreach (var (group, pages) in new[] {
+            ("Parc", new[] { "Parc", "Relevé du matin", "Fiche", "Serveurs" }),
+            ("Réseau", new[] { "Imprimantes", "Téléphones IP", "Caméras", "Bornes Wi-Fi", "Switchs", "Scanner" }),
+            ("Outils", new[] { "Logiciels", "Maintenance", "Scripts", "Rapport", "Journal", "Réglages" }) })
+        {
+            Nav.Items.Add(new ListBoxItem { Content = group, IsEnabled = false, Focusable = false });
+            foreach (var n in pages) Nav.Items.Add(Ui.Named(new ListBoxItem { Content = NavLabel(n), Tag = n }, n));
+        }
+        ShowPage("Parc");
+        OpenLog(Store.Settings.LogOpen);
+        SourceInitialized += (_, _) => TintTitleBar();
+        _idle.Tick += (_, _) => { if (!Locked && Store.Settings.LockMinutes > 0 && SessionLock.Idle().TotalMinutes >= Store.Settings.LockMinutes) Lock(); };
+        if (!App.Demo) _idle.Start();
+        if (!App.Demo && Store.Settings.LockAtStart && !SessionLock.RunAsOther()) Lock();
 
         foreach (var p in Store.Problems) AddLog(LogLevel.Attention, p);
         AddLog(LogLevel.Info, App.Demo ? "Mode démonstration : postes fictifs, aucune action n'est lancée." : $"{Store.Postes.Count} fiche(s) chargée(s).");
         Closing += (_, e) =>
         {
-            if (_cts != null && MessageBox.Show(this, "Une action est en cours. Quitter quand même ?", "Parc Toolkit", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) { e.Cancel = true; return; }
+            if (!_closing && _cts != null && MessageBox.Show(this, "Une action est en cours. Quitter quand même ?", "Parc Toolkit", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) { e.Cancel = true; return; }
             _cts?.Cancel();
             Store.SaveParc();
             Store.SaveNetwork();
@@ -76,8 +93,57 @@ public partial class MainWindow : Window
         if (App.CaptureDir != null) Loaded += async (_, _) => await CaptureAsync(App.CaptureDir);
     }
 
+    // ---------------------------------------------------------------- Verrouillage
+    readonly DispatcherTimer _idle = new() { Interval = TimeSpan.FromSeconds(10) };
+    public bool Locked => LockHost.Visibility == Visibility.Visible;
+
+    void Lock_Click(object sender, RoutedEventArgs e) => Lock();
+
+    /// <summary>Cache toute l'application et referme les fenêtres ouvertes par « Annuler ». Une action en cours continue.</summary>
+    public void Lock()
+    {
+        if (Locked) return;
+        SessionLock.CloseSystemDialogs();
+        foreach (var w in Application.Current.Windows.OfType<Window>().Where(w => w != this).ToList()) w.Close();
+        Shell.Visibility = Visibility.Collapsed;
+        LockHost.Visibility = Visibility.Visible;
+        _lock.IsEnabled = true;
+        _lock.Start();
+    }
+
+    public void Unlock()
+    {
+        LockHost.Visibility = Visibility.Collapsed;
+        Shell.Visibility = Visibility.Visible;
+        SearchBox.Focus();
+    }
+
+    /// <summary>Après trois erreurs : ferme, sans couper une action en cours.</summary>
+    public async void CloseWhenIdle()
+    {
+        await Task.Delay(2500);
+        while (_cts != null) await Task.Delay(1000);
+        _closing = true;
+        Close();
+    }
+
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attribute, ref int value, int size);
+
+    /// <summary>Barre de titre de la couleur du menu (Windows 11 ; sans effet ailleurs).</summary>
+    void TintTitleBar()
+    {
+        var h = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        int back = 0x3B2610, text = 0xFFFFFF; // 0xBBVVRR
+        _ = DwmSetWindowAttribute(h, 35, ref back, 4);
+        _ = DwmSetWindowAttribute(h, 36, ref text, 4);
+    }
+
     // ---------------------------------------------------------------- Navigation
+    static StackPanel NavLabel(string n) => new() { Orientation = Orientation.Horizontal, Children = { Art.Icon(n), new TextBlock { Text = n, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center } } };
+
     void Nav_SelectionChanged(object sender, SelectionChangedEventArgs e) { if (Nav.SelectedItem is ListBoxItem { Tag: string k }) Page.Content = _pages[k]; }
+
+    void SearchBox_TextChanged(object sender, TextChangedEventArgs e) { if (_pages.TryGetValue("Parc", out var p)) ((ParcPage)p).SetFilter(SearchBox.Text); }
 
     public void ShowPage(string key)
     {
@@ -91,7 +157,6 @@ public partial class MainWindow : Window
     public bool IsBusy => _cts != null;
 
     void SearchBox_KeyDown(object sender, KeyEventArgs e) { if (e.Key == Key.Enter) Search(); }
-    void Search_Click(object sender, RoutedEventArgs e) => Search();
 
     void Search()
     {
@@ -106,7 +171,6 @@ public partial class MainWindow : Window
             if (Store.Network.Devices.Any(d => d.Matches(q))) { ((ScannerPage)_pages["Scanner"]).SetFilter(q); ShowPage("Scanner"); return; }
             if (Store.Network.Ports.Any(p => p.Matches(q))) { ((SwitchPage)_pages["Switchs"]).SetFilter(q); ShowPage("Switchs"); return; }
         }
-        ((ParcPage)_pages["Parc"]).SetFilter(q);
         ShowPage("Parc");
         AddLog(hits.Count == 0 ? LogLevel.Attention : LogLevel.Info, hits.Count == 0 ? $"« {q} » : introuvable. Lancez un inventaire, un scan réseau ou un relevé des switchs pour compléter ce que l'application connaît." : $"« {q} » : {hits.Count} fiches.");
     }
@@ -119,6 +183,37 @@ public partial class MainWindow : Window
         _log.Add(e);
         if (_log.Count > 5000) _log.RemoveAt(0);
         LogList.ScrollIntoView(e);
+        LastText.Text = e.Text;
+        LastText.ToolTip = $"{e.TimeText}  {e.Text}";
+        (LogDot.Fill, LastText.Foreground) = level switch
+        {
+            LogLevel.Erreur => (Art.Color("#FF8A80"), Art.Color("#FFC2BC")),
+            LogLevel.Attention => (Art.Color("#FFCC70"), Art.Color("#FFE0A8")),
+            _ => (Art.Color("#5FD09A"), Art.Color("#DCE7F1")),
+        };
+    }
+
+    void OpenLog(bool open)
+    {
+        LogList.Visibility = CopyLogButton.Visibility = ClearLogButton.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        LogButton.Content = open ? "Réduire" : "Voir le détail";
+        if (open && _log.Count > 0) LogList.ScrollIntoView(_log[^1]);
+    }
+
+    void Log_Click(object sender, RoutedEventArgs e)
+    {
+        Store.Settings.LogOpen = LogList.Visibility != Visibility.Visible;
+        OpenLog(Store.Settings.LogOpen);
+        Store.SaveSettings();
+    }
+
+    /// <summary>Fin d'une action : les listes peuvent se retrier.</summary>
+    public event Action? Finished;
+    void Busy(bool on)
+    {
+        CancelButton.IsEnabled = on;
+        CancelButton.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        if (!on) { BusyText.Text = ""; Finished?.Invoke(); }
     }
 
     void CopyLog_Click(object sender, RoutedEventArgs e)
@@ -127,7 +222,7 @@ public partial class MainWindow : Window
         foreach (var l in _log) sb.AppendLine($"{l.TimeText} [{l.LevelText}] {l.Text}");
         try { Clipboard.SetText(sb.ToString()); } catch (System.Runtime.InteropServices.COMException) { AddLog(LogLevel.Attention, "Presse-papiers occupé, réessayez."); }
     }
-    void ClearLog_Click(object sender, RoutedEventArgs e) => _log.Clear();
+    void ClearLog_Click(object sender, RoutedEventArgs e) { _log.Clear(); LastText.Text = ""; }
     void Cancel_Click(object sender, RoutedEventArgs e) => _cts?.Cancel();
 
     // ---------------------------------------------------------------- Exécution
@@ -159,16 +254,16 @@ public partial class MainWindow : Window
         }
         _via.Clear();
         _cts = new CancellationTokenSource();
-        CancelButton.IsEnabled = true;
+        Busy(true);
         var done = 0;
         var pending = new HashSet<string>(computers, StringComparer.OrdinalIgnoreCase);
         var last = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        void Busy() => BusyText.Text = computers.Count == 1 ? title + "…" : $"{title} : {done} / {computers.Count}";
+        void Progress() => BusyText.Text = computers.Count == 1 ? title + "…" : $"{title} : {done} / {computers.Count}";
         void Record(string pc, string status, string details)
         {
             if (record) Store.AddJournal(new JournalEntry { Time = DateTime.Now, Technician = Store.Settings.Technician, Computer = pc, Action = title, Status = status, Details = details });
         }
-        Busy();
+        Progress();
         AddLog(LogLevel.Info, $"▶ {title}" + (computers.Count > 1 ? $" sur {computers.Count} postes" : ""), computers.Count == 1 ? computers[0] : "");
         void OnLine(EngineLine l)
         {
@@ -176,7 +271,7 @@ public partial class MainWindow : Window
             {
                 if (!pending.Remove(l.Computer)) return;
                 done++;
-                Busy();
+                Progress();
                 Record(l.Computer, l.Text, last.GetValueOrDefault(l.Computer, ""));
                 if (Store.Find(l.Computer) is { } p) { p.Changed(); PosteChanged?.Invoke(p); }
                 return;
@@ -202,8 +297,7 @@ public partial class MainWindow : Window
         {
             _cts.Dispose();
             _cts = null;
-            CancelButton.IsEnabled = false;
-            BusyText.Text = "";
+            Busy(false);
             try { Store.SaveParc(); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { AddLog(LogLevel.Erreur, "Fiches non enregistrées : " + ex.Message); }
         }
         return complete;
@@ -216,7 +310,7 @@ public partial class MainWindow : Window
         if (App.Demo) { AddLog(LogLevel.Info, $"Démonstration : « {title} » n'est pas lancé."); return false; }
         if (_cts != null) { MessageBox.Show(this, "Une action est déjà en cours.", "Parc Toolkit"); return false; }
         _cts = new CancellationTokenSource();
-        CancelButton.IsEnabled = true;
+        Busy(true);
         BusyText.Text = title + "…";
         AddLog(LogLevel.Info, "▶ " + title);
         string status, details;
@@ -228,7 +322,7 @@ public partial class MainWindow : Window
             Store.SaveNetwork();
         }
         catch (Exception ex) { (status, details) = ("ERREUR", ex.Message); }
-        finally { _cts.Dispose(); _cts = null; CancelButton.IsEnabled = false; BusyText.Text = ""; }
+        finally { _cts.Dispose(); _cts = null; Busy(false); }
         AddLog(status switch { "OK" => LogLevel.Ok, "ERREUR" => LogLevel.Erreur, _ => LogLevel.Attention }, details);
         if (record) Store.AddJournal(new JournalEntry { Time = DateTime.Now, Technician = Store.Settings.Technician, Computer = "Réseau", Action = title, Status = status, Details = details });
         NetworkChanged?.Invoke();
@@ -552,7 +646,7 @@ public partial class MainWindow : Window
         Content = null;
         var canvas = new Canvas();
         canvas.Children.Add(Root);
-        (Root.Width, Root.Height) = (1340, 840);
+        (Root.Width, Root.Height) = (1360, 860);
         Content = canvas;
         async Task Shot(string name)
         {
@@ -565,7 +659,12 @@ public partial class MainWindow : Window
             using var f = File.Create(Path.Combine(dir, name + ".png"));
             enc.Save(f);
         }
+        Poste[] on = Checked.ToArray();
         await Shot("01-parc");
+        foreach (var p in on) p.Checked = false;
+        await Shot("25-parc-sans-selection");
+        foreach (var p in on) p.Checked = true;
+        Lock(); await Shot("26-verrouille"); Unlock();
         ShowPage("Relevé du matin"); await Shot("02-releve");
         OpenFiche(Store.Find("PC-COMPTA-04")!);
         await Shot("03-fiche-pc");
@@ -575,8 +674,9 @@ public partial class MainWindow : Window
         ShowPage("Scripts"); await Shot("19-scripts");
         AnyDeskDialog.Preview(this, Store.Postes.Take(1).ToList(), Path.Combine(dir, "21-anydesk.png"));
         ShowPage("Serveurs"); await Shot("22-serveurs");
-        ((ServerPage)_pages["Serveurs"]).ShowTab(2); await Shot("23-copies");
-        ((ServerPage)_pages["Serveurs"]).ShowTab(3); await Shot("24-nas");
+        ((ServerPage)_pages["Serveurs"]).ShowTab(1); await Shot("27-serveurs-liste");
+        ((ServerPage)_pages["Serveurs"]).ShowTab(3); await Shot("23-copies");
+        ((ServerPage)_pages["Serveurs"]).ShowTab(4); await Shot("24-nas");
         ShowPage("Rapport"); await Shot("20-rapport");
         File.WriteAllText(Path.Combine(dir, "rapport.html"), ReportBuilder.Build(Store, new ReportOptions()));
         OpenDevice(Store.Network.Devices.First(d => d.Type == "Téléphone IP")); await Shot("04-fiche-telephone");
@@ -592,6 +692,7 @@ public partial class MainWindow : Window
         ShowPage("Maintenance"); await Shot("10-maintenance");
         ShowPage("Journal"); await Shot("11-journal");
         ShowPage("Réglages"); await Shot("12-reglages");
+        OpenLog(true); ShowPage("Parc"); await Shot("28-journal-deplie");
         Application.Current.Shutdown();
     }
 }

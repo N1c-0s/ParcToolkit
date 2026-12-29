@@ -27,6 +27,11 @@ public sealed class AppSettings
     public string AnyDeskSecret { get; set; } = "";
     /// <summary>Community SNMP des imprimantes, chiffrée ; vide = « public ».</summary>
     public string PrinterCommunity { get; set; } = "";
+    /// <summary>Verrouillage après ce nombre de minutes sans activité ; 0 = jamais.</summary>
+    public int LockMinutes { get; set; } = 15;
+    public bool LockAtStart { get; set; } = true;
+    /// <summary>Journal en direct déplié.</summary>
+    public bool LogOpen { get; set; }
     public DateTime? MorningRead { get; set; }
     public bool PingForSwitches { get; set; } = true;
 }

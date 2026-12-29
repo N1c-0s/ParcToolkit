@@ -57,60 +57,80 @@ public sealed class FichePage : UserControl
         if (_d is { } dev) { BuildDevice(dev); return; }
         if (_p is not { } p)
         {
-            Content = Ui.Stack(8, Ui.H1("Fiche"), Ui.Body("Cherchez un appareil en haut de la fenêtre, ou double-cliquez sur un poste dans la page Parc."));
+            Content = Ui.Stack(10, Ui.H1("Fiche"), Ui.Body("Cherchez un appareil en haut de la fenêtre, ou double-cliquez sur un poste dans la page Parc."));
             return;
         }
         var one = new[] { p };
-        var badges = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
-        badges.Children.Add(Ui.Badge(p.State, p.State switch { "Prêt" => "ok", "Accès refusé" => "error", "WinRM fermé" or "Ping seulement" => "warn", _ => "neutral" }));
-        if (p.Tested.Length > 0) badges.Children.Add(Ui.Badge("testé le " + p.Tested, "neutral"));
-        if (p.Inventory != null) foreach (var a in p.Inventory.Alerts()) badges.Children.Add(Ui.Badge(a.Text, a.Kind));
-        foreach (FrameworkElement b in badges.Children) b.Margin = new Thickness(0, 0, 6, 6);
+        var (stateKind, stateText) = p.State switch { "Prêt" => ("ok", "En ligne"), "WinRM fermé" => ("ok", "En ligne, par PsExec"), "Hors ligne" => ("neutral", "Éteint"), "Accès refusé" => ("warn", p.State), var x => ("neutral", x) };
+        var name = Ui.H1(p.Name); name.Margin = new Thickness(0, 0, 14, 0); name.VerticalAlignment = VerticalAlignment.Center;
+        var state = Ui.Badge(stateText, stateKind); state.VerticalAlignment = VerticalAlignment.Center;
+        if (p.Tested.Length > 0) state.ToolTip = "Testé le " + p.Tested;
+        var i = p.Inventory;
+        var facts = string.Join(", ", new[] { i == null ? "" : $"{i.Manufacturer} {i.Model}".Trim(), i?.Serial.Length > 0 ? "n° de série " + i.Serial : "" }.Where(x => x.Length > 0));
+        var os = new Border { Background = p.OsColor, CornerRadius = new CornerRadius(6), Padding = new Thickness(9, 2, 9, 3), Margin = new Thickness(0, 0, 10, 0), Child = new TextBlock { Text = p.OsText.Length > 0 ? p.OsText : "Système inconnu", Foreground = System.Windows.Media.Brushes.White, FontSize = 12.5, FontWeight = FontWeights.Bold } };
+        var who = new TextBlock { FontSize = 14.5, TextWrapping = TextWrapping.Wrap, Foreground = Ui.Soft };
+        if (p.User.Length > 0) { who.Inlines.Add("Utilisé par "); who.Inlines.Add(new System.Windows.Documents.Run(p.UserShort) { FontWeight = FontWeights.SemiBold }); if (p.Ou.Length > 0) who.Inlines.Add(", " + p.Ou); }
+        else who.Text = "Aucune session connue" + (p.Ou.Length > 0 ? ", " + p.Ou : "");
+        var identity = Ui.Stack(7, new WrapPanel { Children = { name, state } }, new WrapPanel { Children = { os, new TextBlock { Text = facts, FontSize = 14.5, VerticalAlignment = VerticalAlignment.Center } } }, who);
+        identity.VerticalAlignment = VerticalAlignment.Center;
 
-        var menu = new ContextMenu();
-        foreach (var g in Catalog.All.GroupBy(a => a.Group))
-        {
-            if (menu.Items.Count > 0) menu.Items.Add(new Separator());
-            foreach (var a in g)
-            {
-                var item = new MenuItem { Header = a.Title, ToolTip = a.Description };
-                item.Click += async (_, _) => await _main.RunActionAsync(a, one);
-                menu.Items.Add(item);
-            }
-        }
-        Button? more = null;
-        more = Ui.Button("Maintenance ▾", () => { menu.PlacementTarget = more; menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom; menu.IsOpen = true; });
-        var actions = new WrapPanel { Children = {
-            Ui.Button("Actualiser", async () => await _main.InventoryAsync(one), "Primary"),
-            Ui.Button("Tester", async () => await _main.TestAsync(one)), more } };
-        if (p.State == "WinRM fermé") actions.Children.Add(Ui.Button("Activer WinRM", async () => await _main.WinRmAsync(one, true)));
-        actions.Children.Add(Ui.Button("Bureau à distance", () => Launch("mstsc.exe", "/v:" + p.Name)));
+        var anydesk = p.AnyDesk?.Id.Length > 0;
+        var take = Ui.Button("Prendre la main", () => { if (anydesk) _main.OpenAnyDesk(p); else Launch("mstsc.exe", "/v:" + p.Name); }, "Primary");
+        take.ToolTip = anydesk ? $"AnyDesk {p.AnyDesk!.Id}" : "Bureau à distance : AnyDesk n'est pas connu sur ce poste";
         Button? files = null;
-        files = Ui.Button("Fichiers ▾", async () => await ShowFilesAsync(p, files!));
-        actions.Children.Add(files);
-        if (p.AnyDesk?.Id.Length > 0) actions.Children.Add(Ui.Button("AnyDesk", () => _main.OpenAnyDesk(p)));
-        if (p.AnyDesk is null or { Portable: true }) actions.Children.Add(Ui.Button("Installer AnyDesk", async () => await _main.InstallAnyDeskAsync(new[] { p })));
-        actions.Children.Add(Ui.Button("Gestion de l'ordinateur", () => Launch("mmc.exe", "compmgmt.msc", "/computer=" + p.Name)));
+        files = Ui.Button("Fichiers  ▾", async () => await ShowFilesAsync(p, files!));
+        var actions = new WrapPanel { VerticalAlignment = VerticalAlignment.Center, Children = {
+            take, Ui.Button("Actualiser", async () => await _main.InventoryAsync(one)), files,
+            Ui.MenuButton("Maintenance", m =>
+            {
+                foreach (var g in Catalog.All.GroupBy(a => a.Group))
+                {
+                    if (m.Items.Count > 0) m.Items.Add(new Separator());
+                    foreach (var a in g) m.Item(a.Title, async () => await _main.RunActionAsync(a, one), a.Description);
+                }
+            }),
+            Ui.MenuButton("Plus", m =>
+            {
+                m.Item("Tester la connexion", async () => await _main.TestAsync(one));
+                m.Item("Bureau à distance", () => Launch("mstsc.exe", "/v:" + p.Name));
+                m.Item("Gestion de l'ordinateur", () => Launch("mmc.exe", "compmgmt.msc", "/computer=" + p.Name));
+                m.Items.Add(new Separator());
+                m.Item(p.AnyDesk is null or { Portable: true } ? "Installer AnyDesk…" : "Régler le mot de passe AnyDesk…", async () => await _main.InstallAnyDeskAsync(one));
+                m.Item("Installer un logiciel…", async () => await _main.DeployAsync(one));
+                if (p.State != "Prêt") { m.Items.Add(new Separator()); m.Item("Activer WinRM (PsExec)", async () => await _main.WinRmAsync(one, true)); }
+            }) } };
+        foreach (FrameworkElement b in actions.Children) b.Margin = new Thickness(0, 4, 8, 4);
 
-        var top = Ui.Stack(8, Ui.H1(p.Name), badges, actions);
-        top.Margin = new Thickness(0, 0, 0, 10);
-        var tabs = new TabControl { Background = System.Windows.Media.Brushes.White, BorderBrush = Ui.Line };
-        void Tab(string h, Func<UIElement> c) => tabs.Items.Add(new TabItem { Header = h, Padding = new Thickness(12, 6, 12, 6), Content = c() });
-        Tab("Résumé", () => Summary(p));
+        var head = new DockPanel();
+        var pic = new Border { Width = 134, Height = 96, CornerRadius = new CornerRadius(12), Background = Art.Color("#E1EEFB"), Margin = new Thickness(0, 0, 22, 0), Child = Art.Picture(Art.Big(p), 112, 80) };
+        DockPanel.SetDock(pic, Dock.Left); DockPanel.SetDock(actions, Dock.Right);
+        head.Children.Add(pic); head.Children.Add(actions); head.Children.Add(identity);
+        actions.MaxWidth = 520;
+        var card = new Border { Background = System.Windows.Media.Brushes.White, CornerRadius = new CornerRadius(12, 12, 0, 0), Padding = new Thickness(20, 16, 14, 12), Child = head };
+
+        var tabs = new TabControl { Style = (Style)Application.Current.FindResource("FicheTabs") };
+        void Tab(string h, Func<UIElement> c, bool white = true) => tabs.Items.Add(new TabItem { Header = h, Content = white ? Ui.Card(c(), new Thickness(4)) : c() });
+        Tab("Résumé", () => Summary(p), false);
         Tab("Office", () => OfficeTab(p));
-        Tab($"Logiciels ({p.Inventory?.Software.Count ?? 0})", () => Software(p));
+        Tab($"Logiciels ({i?.Software.Count ?? 0})", () => Software(p));
         Tab("Services", () => Services(p));
         Tab("Processus", () => Processes(p));
         Tab("Mises à jour" + (p.PendingUpdates > 0 ? $" ({p.PendingUpdates})" : ""), () => Updates(p));
         Tab("Historique", () => History(p));
         tabs.SelectedIndex = _tab;
         tabs.SelectionChanged += (_, e) => { if (e.OriginalSource == tabs) _tab = tabs.SelectedIndex; };
+        Content = Layout("Parc", card, tabs);
+    }
 
+    /// <summary>Lien de retour à la hauteur de la recherche, puis la carte d'identité et le contenu.</summary>
+    UIElement Layout(string back, UIElement head, UIElement body)
+    {
+        var link = Ui.Button("‹  " + back, () => _main.ShowPage(back), "Ghost");
+        link.HorizontalAlignment = HorizontalAlignment.Left; link.Margin = new Thickness(-6, 0, 0, 12);
         var root = new DockPanel();
-        DockPanel.SetDock(top, Dock.Top);
-        root.Children.Add(top);
-        root.Children.Add(tabs);
-        Content = root;
+        DockPanel.SetDock(link, Dock.Top); DockPanel.SetDock(head, Dock.Top);
+        root.Children.Add(link); root.Children.Add(head); root.Children.Add(body);
+        return root;
     }
 
     void Launch(string exe, params string[] args)
@@ -163,8 +183,7 @@ public sealed class FichePage : UserControl
         if (d.Type == "Caméra IP") actions.Children.Add(Ui.Button("Vidéo RTSP", () => { if (!App.Demo) Ui.Open($"rtsp://{d.Ip}:554/"); }));
         if (d.IsPrinter) actions.Children.Add(Ui.Button("Relever encres et compteur", async () => await _main.ReadPrintersAsync(new[] { d })));
 
-        var top = Ui.Stack(8, Ui.H1(d.Label), web, badges, actions);
-        top.Margin = new Thickness(0, 0, 0, 10);
+        var top = Ui.Card(Ui.Stack(8, Ui.H1(d.Label), web, badges, actions), new Thickness(20, 16, 20, 16), new Thickness(0, 0, 0, 12));
         var wrap = new WrapPanel();
         var net = _main.Store.Network;
 
@@ -192,11 +211,7 @@ public sealed class FichePage : UserControl
         wrap.Children.Add(mine);
         if (d.Details.Length > 0) { var det = Ui.Card(Ui.Stack(4, Ui.H2("Détails du scan"), Ui.Small(d.Details)), margin: new Thickness(0, 0, 12, 12)); det.Width = 692; wrap.Children.Add(det); }
 
-        var root = new DockPanel();
-        DockPanel.SetDock(top, Dock.Top);
-        root.Children.Add(top);
-        root.Children.Add(Ui.Scroll(wrap));
-        Content = root;
+        Content = Layout(d.IsPrinter ? "Imprimantes" : d.Type switch { "Téléphone IP" or "IPBX / Serveur SIP" => "Téléphones IP", "Caméra IP" => "Caméras", "Borne Wi-Fi" => "Bornes Wi-Fi", _ => "Scanner" }, top, Ui.Scroll(wrap));
     }
 
     /// <summary>Dossiers du poste, par le partage administratif. Le menu ne montre que ce qui existe vraiment.</summary>
@@ -246,16 +261,135 @@ public sealed class FichePage : UserControl
         menu.IsOpen = true;
     }
 
+    static readonly Dictionary<string, (string Bg, string Dot)> Tones = new() { ["error"] = ("#FDF1EF", "#C8372D"), ["warn"] = ("#FFF9EC", "#E39A1F") };
+
+    UIElement Todo(Poste p)
+    {
+        var l = new List<(string Kind, string Title, string Detail, string Button, string Style, Action? Do)>();
+        ActionDef Def(string engine) => Catalog.All.First(a => a.Engine == engine && (a.Engine != "Clear-TempFiles" || a.Confirm != null));
+        var one = new[] { p };
+        if (p.State == "Accès refusé") l.Add(("warn", "Accès refusé", "Le poste répond, mais refuse votre compte : il doit être administrateur de ce poste.", "", "", null));
+        if (p.State == "Ping seulement") l.Add(("warn", "Poste injoignable par l'application", "Il répond au ping, mais un pare-feu bloque le reste, ou le DNS désigne un autre appareil.", "", "", null));
+        if (p.SameIp.Length > 0) l.Add(("warn", "DNS à vérifier", $"Même adresse que {p.SameIp} : un des deux enregistrements est périmé.", "", "", null));
+        foreach (var a in (p.Inventory?.Alerts() ?? new()).Concat((p.Server?.Alerts() ?? new()).Where(a => a.Code.Length == 0 && p.Inventory == null)))
+        {
+            // Un seul conseil de redémarrage, même s'il y a deux raisons.
+            if (a.Code == "uptime" && p.Inventory!.RebootPending) continue;
+            (string, string, Action?) offer = a.Code switch
+            {
+                "disk" => ("Nettoyer", "Primary", async () => await _main.RunActionAsync(Def("Clear-TempFiles"), one)),
+                "reboot" or "uptime" => ("Redémarrer", "Caution", async () => await _main.RunActionAsync(Def("Restart-Poste"), one)),
+                "update" => ("Chercher", "", async () => { _tab = 5; await _main.RunAsync("Recherche des mises à jour", "Get-WindowsUpdates", new[] { p.Name }, new { }, false); }),
+                _ => ("", "", null),
+            };
+            var (button, style, act) = offer;
+            l.Add((a.Kind, a.Text, a.Detail, button, style, act));
+        }
+        if (p.PendingUpdates > 0) l.Add(("warn", $"{p.PendingUpdates} mise(s) à jour Windows", $"Recherche du {p.UpdatesRead}.", "Voir", "", () => { _tab = 5; Build(); }));
+
+        var root = new StackPanel();
+        var h = Ui.H2(l.Count > 0 ? $"À faire ({l.Count})" : "À faire"); h.FontSize = 18; h.Margin = new Thickness(0, 0, 0, 10);
+        root.Children.Add(h);
+        if (p.Inventory == null && p.Server == null) root.Children.Add(Ui.Body(p.State is "Prêt" or "WinRM fermé" or "Non testé" ? "Pas encore d'inventaire : cliquez sur « Actualiser » pour lire ce poste." : "Pas d'inventaire. Il faut d'abord que le poste soit allumé et joignable."));
+        else if (l.Count == 0) root.Children.Add(Ui.Row(Art.Picture(Art.Done, 52, 52), new TextBlock { Text = "Rien à faire sur ce poste.", FontSize = 15.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 0, 0) }));
+        foreach (var (kind, title, detail, button, style, act) in l)
+        {
+            var row = new DockPanel();
+            var dot = new System.Windows.Shapes.Ellipse { Width = 12, Height = 12, Fill = Art.Color(Tones[kind].Dot), Margin = new Thickness(0, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center };
+            row.Children.Add(dot);
+            if (act != null)
+            {
+                var b = Ui.Button(button, act, style.Length > 0 ? style : null);
+                b.Margin = new Thickness(14, 0, 0, 0); b.VerticalAlignment = VerticalAlignment.Center;
+                DockPanel.SetDock(b, Dock.Right);
+                row.Children.Add(b);
+            }
+            var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { new TextBlock { Text = title, FontSize = 15.5, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap } } };
+            if (detail.Length > 0) text.Children.Add(Ui.Small(detail));
+            row.Children.Add(text);
+            root.Children.Add(new Border { Background = Art.Color(Tones[kind].Bg), CornerRadius = new CornerRadius(10), Padding = new Thickness(14, 11, 12, 11), Margin = new Thickness(0, 0, 0, 9), Child = row });
+        }
+        return Ui.Card(root, new Thickness(20, 18, 20, 12));
+    }
+
+    static UIElement Health(Poste p)
+    {
+        var i = p.Inventory;
+        var g = new StackPanel();
+        var h = Ui.H2("État"); h.FontSize = 18; h.Margin = new Thickness(0, 0, 0, 12);
+        g.Children.Add(h);
+        void Line(System.Windows.Media.ImageSource pic, string title, string text) => g.Children.Add(new DockPanel { Margin = new Thickness(0, 0, 0, 13), Children = { Art.Picture(pic, 64, 64), new StackPanel { Margin = new Thickness(15, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Children = { new TextBlock { Text = title, FontSize = 15, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap }, Ui.Small(text) } } } });
+        var c = (i?.Disks.Count > 0 ? i.Disks : p.Server?.Disks)?.FirstOrDefault(d => d.Letter == "C:");
+        if (c is { SizeGB: > 0 }) Line(Art.Ring(p.DiskUsed, p.DiskLow ? "#C8372D" : "#2B8A5B"), "Disque C:", $"{c.FreeGB:0.#} Go libres sur {c.SizeGB:0}");
+        if (i is { RamGB: > 0, RamFreeGB: { } free }) { var used = Math.Max(0, i.RamGB - free); Line(Art.Ring(100 * used / i.RamGB, used / i.RamGB > 0.9 ? "#E39A1F" : "#0B66C3"), "Mémoire", $"{used:0.#} Go utilisés sur {i.RamGB:0.#}, à l'inventaire"); }
+        if (i is { Server: false })
+        {
+            var av = i.Antivirus.FirstOrDefault(a => a.Active) ?? i.Antivirus.FirstOrDefault();
+            if (av == null) Line(Art.ShieldUnknown, "Antivirus", "Non lu");
+            else Line(av is { Active: true, UpToDate: true } ? Art.Shield : Art.ShieldBad, "Antivirus", $"{av.Name} : {(av.Active ? av.UpToDate ? "actif et à jour" : "signatures anciennes" : "inactif")}");
+        }
+        if (DateTime.TryParse(i?.LastBoot ?? p.Server?.LastBoot, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var boot))
+        {
+            var days = Math.Max(0, (int)(DateTime.Now - boot).TotalDays);
+            Line(days > 30 ? Art.ClockLate : Art.Clock, days == 0 ? "Démarré aujourd'hui" : days == 1 ? "1 jour" : $"{days} jours", days == 0 ? boot.ToString("HH:mm") : "sans redémarrer, d'après la dernière lecture");
+        }
+        if (g.Children.Count == 1) g.Children.Add(Ui.Small("Aucune mesure : il faut un inventaire."));
+        return Ui.Card(g, new Thickness(20, 18, 16, 6));
+    }
+
+    /// <summary>Chemin réseau dessiné : poste, téléphone éventuel, switch.</summary>
+    UIElement Plug(Poste p)
+    {
+        var net = _main.Store.Network;
+        var loc = net.Ports.Count > 0 ? net.Locate(_main.Store.MacsOf(p)) : null;
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 30, 0), MinWidth = 230 };
+        var h = Ui.H2("Où il est branché"); h.FontSize = 18; text.Children.Add(h);
+        var row = new DockPanel();
+        DockPanel.SetDock(text, Dock.Left);
+        row.Children.Add(text);
+        if (loc == null)
+        {
+            text.Children.Add(Ui.Small(net.Ports.Count == 0 ? "Inconnu : aucun relevé de switch. Voir la page Switchs." : _main.Store.MacsOf(p).Count == 0 ? "Inconnu : il faut l'inventaire pour avoir l'adresse MAC." : "Adresse MAC non vue au dernier relevé : poste éteint, ou switch non ajouté."));
+            return Ui.Card(row, new Thickness(20, 16, 20, 16));
+        }
+        text.Children.Add(Ui.Small(string.Join(", ", new[] { "Port " + loc.Port.Name, loc.Port.Alias, loc.Port.Vlan.Length > 0 ? "VLAN " + loc.Port.Vlan : "", loc.Port.Speed }.Where(x => x.Length > 0))));
+        text.Children.Add(Ui.Small((loc.Certain ? "" : "Port exact inconnu : vu derrière ce port. ") + $"Relevé du {loc.Port.Read:dd/MM/yyyy HH:mm}"));
+        var phone = loc.Certain ? loc.Port.Macs.Where(m => m.Mac != loc.Mac.Mac).Select(m => net.Devices.FirstOrDefault(d => d.Mac == m.Mac && d.Type == "Téléphone IP")).FirstOrDefault(d => d != null) : null;
+        var stops = new List<(System.Windows.Media.ImageSource, string)> { (Art.Small(p), "Ce poste") };
+        if (phone != null) stops.Add((Art.Phone, phone.Label));
+        stops.Add((Art.Switch, loc.Port.Switch));
+        var path = new Grid { VerticalAlignment = VerticalAlignment.Center };
+        for (var k = 0; k < stops.Count; k++)
+        {
+            if (k > 0)
+            {
+                path.ColumnDefinitions.Add(new ColumnDefinition());
+                var wire = new Border { Height = 3, CornerRadius = new CornerRadius(1.5), Background = Art.Color(loc.Certain ? "#2B8A5B" : "#A9B7C6"), Margin = new Thickness(4, 0, 4, 20), VerticalAlignment = VerticalAlignment.Center };
+                Grid.SetColumn(wire, path.ColumnDefinitions.Count - 1); path.Children.Add(wire);
+            }
+            path.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, MinWidth = 90 });
+            var stop = new StackPanel { Children = { Art.Picture(stops[k].Item1, 56, 44), new TextBlock { Text = stops[k].Item2, FontWeight = FontWeights.SemiBold, FontSize = 13.5, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 0) } } };
+            Grid.SetColumn(stop, path.ColumnDefinitions.Count - 1); path.Children.Add(stop);
+        }
+        row.Children.Add(path);
+        return Ui.Card(row, new Thickness(20, 16, 20, 16));
+    }
+
     UIElement Summary(Poste p)
     {
-        var wrap = new WrapPanel { Margin = new Thickness(12) };
+        var main = new Grid();
+        main.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.75, GridUnitType.Star) });
+        main.ColumnDefinitions.Add(new ColumnDefinition { MinWidth = 270 });
+        var todo = (FrameworkElement)Todo(p); todo.Margin = new Thickness(0, 0, 14, 0);
+        var health = Health(p); Grid.SetColumn(health, 1);
+        main.Children.Add(todo); main.Children.Add(health);
+        var plug = (FrameworkElement)Plug(p); plug.Margin = new Thickness(0, 14, 0, 0);
+        var more = Ui.H2("Détails"); more.FontSize = 18; more.Margin = new Thickness(2, 20, 0, 10);
+        var wrap = new WrapPanel();
+        var page = new StackPanel { Margin = new Thickness(0, 0, 6, 0), Children = { main, plug, more, wrap } };
         Panel Card(string title, params (string, string?)[] rows) => AddCard(wrap, title, rows);
         var i = p.Inventory;
         Card("Utilisateur et annuaire", ("Session", p.User.Length > 0 ? p.User : "Aucune session connue"), ("Adresse IP", p.Ip), ("OU", p.Ou), ("Description", p.Description), ("Connexion AD", p.LastLogon), ("Domaine", i?.Domain));
-        var net = _main.Store.Network;
-        if (net.Ports.Count > 0 && net.Locate(_main.Store.MacsOf(p)) is { } loc)
-            Card(loc.Certain ? "Branché sur" : "Vu derrière (port exact inconnu)", ("Switch", loc.Port.Switch), ("Port", loc.Port.Name), ("Description", loc.Port.Alias), ("VLAN", loc.Port.Vlan), ("Vitesse", loc.Port.Speed), ("PoE", loc.Port.Poe), ("Aussi dessus", string.Join(", ", loc.Port.Macs.Where(m => m != loc.Mac).Take(4).Select(m => m.Host.Length > 0 ? m.Host : m.Mac))), ("Relevé le", loc.Port.Read.ToString("dd/MM/yyyy HH:mm")));
-        else if (net.Ports.Count > 0) Card("Branché sur", ("Switch", _main.Store.MacsOf(p).Count == 0 ? "Inconnu : il faut l'inventaire pour avoir l'adresse MAC." : "MAC non vue au dernier relevé (poste éteint, ou switch non ajouté)."));
         var one = new[] { p };
         var rd = i?.RemoteDesktop;
         var rdp = Card("Bureau à distance", ("Dans Windows", rd == null ? "Inconnu : actualisez la fiche" : !rd.Supported ? "Non disponible (Windows Famille)" : (rd.Enabled ? "Activé" : "Désactivé") + (rd.ByPolicy ? ", imposé par une GPO" : "")),
@@ -275,8 +409,7 @@ public sealed class FichePage : UserControl
         adb.Children.Add(Ui.Button("Lire l'identifiant", async () => await _main.ReadAnyDeskAsync(one)));
         adb.Children.Add(Ui.Button(p.AnyDesk is null or { Portable: true } ? "Installer AnyDesk" : "Régler le mot de passe", async () => await _main.InstallAnyDeskAsync(one)));
         ad.Children.Add(adb);
-        if (i == null) wrap.Children.Add(Ui.Card(Ui.Stack(8, Ui.H2("Pas encore d'inventaire"), Ui.Body(p.State == "Prêt" || p.State == "Non testé" ? "Cliquez sur « Actualiser » pour le lire." : "Il faut d'abord que le poste réponde par WinRM.")), margin: new Thickness(0, 0, 12, 12)));
-        else
+        if (i != null)
         {
             Card("Windows", ("Système", i.Os), ("Version", $"{i.Release} (build {i.Build})"), ("Installé le", i.Installed), ("Démarré le", i.LastBoot), ("Mise à jour", i.LastUpdate), ("En attente", p.PendingUpdates is { } todo ? $"{todo} mise(s) à jour, vu le {p.UpdatesRead}" : ""), ("Office", i.OfficeVersion.Length > 0 ? $"{i.Office} {i.OfficeVersion}" : ""));
             Card("Matériel", ("Modèle", $"{i.Manufacturer} {i.Model}"), ("N° de série", i.Serial), ("BIOS", i.Bios), ("Processeur", i.Cpu), ("Mémoire", $"{i.RamGB:0.#} Go"), ("Type", i.Server ? "Serveur" : i.Laptop ? "Portable" : "Fixe"));
@@ -290,7 +423,7 @@ public sealed class FichePage : UserControl
         var nc = Ui.Card(Ui.Stack(4, Ui.H2("Note"), note), margin: new Thickness(0, 0, 12, 12));
         nc.Width = 340;
         wrap.Children.Add(nc);
-        return Ui.Scroll(wrap);
+        return Ui.Scroll(page);
     }
 
     static UIElement Table<T>(IReadOnlyList<T> items, Func<T, string> text, (string Header, string Path, double Width)[] cols, Func<Func<T?>, UIElement[]>? bar = null)
@@ -342,7 +475,7 @@ public sealed class FichePage : UserControl
                 {
                     var i = who.SelectedIndex;
                     await _main.RunActionAsync(a, new[] { p }, i <= 0 ? "connecte" : _users[i - 1].Sid, i <= 0 ? (p.User.Length > 0 ? p.User + ", connecté au dernier relevé" : "l'utilisateur connecté") : _users[i - 1].Name);
-                }, a.Danger ? "Danger" : null);
+                }, a.Danger ? "Caution" : null);
                 b.Margin = new Thickness(0, 0, 8, 8);
                 b.ToolTip = a.Description;
                 wrap.Children.Add(b);

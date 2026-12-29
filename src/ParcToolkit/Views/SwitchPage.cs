@@ -17,7 +17,7 @@ namespace ParcToolkit.Views;
 public sealed class SwitchPage : UserControl
 {
     readonly MainWindow _main;
-    readonly TabControl _tabs = new() { Background = System.Windows.Media.Brushes.White, BorderBrush = Ui.Line };
+    readonly TabControl _tabs = new();
     readonly DataGrid _ports = Ui.Named(new DataGrid { SelectionMode = DataGridSelectionMode.Single, BorderThickness = new Thickness(0) }, "Ports");
     readonly DataGrid _switches = Ui.Named(new DataGrid { SelectionMode = DataGridSelectionMode.Extended, BorderThickness = new Thickness(0) }, "Switchs");
     readonly TextBox _filter = Ui.Named(new TextBox { Width = 180, Margin = new Thickness(0, 0, 8, 0) }, "Filtrer les ports");
@@ -68,7 +68,7 @@ public sealed class SwitchPage : UserControl
         DockPanel.SetDock(swBar, Dock.Top);
         swTab.Children.Add(swBar); swTab.Children.Add(_switches);
 
-        foreach (var (h, c) in new (string, UIElement)[] { ("Ports", portTab), ("Switchs", swTab), ("Activer SNMP", Setup()) }) _tabs.Items.Add(new TabItem { Header = h, Padding = new Thickness(12, 6, 12, 6), Content = c });
+        foreach (var (h, c) in new (string, UIElement)[] { ("Ports", portTab), ("Switchs", swTab), ("Activer SNMP", Setup()) }) _tabs.Items.Add(new TabItem { Header = h, Content = c });
 
         var top = Ui.Stack(8, Ui.H1("Switchs"), Ui.Small("Quel appareil est branché sur quel port. Lecture seule : rien n'est modifié sur les switchs."),
             new WrapPanel { Children = { Ui.Button("Relever les switchs", async () => await ScanAsync(), "Primary"), ping } });

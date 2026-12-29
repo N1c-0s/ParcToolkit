@@ -155,6 +155,7 @@ function Get-Inventory($A) {
         Serial = ([string]$bios.SerialNumber).Trim(); Bios = [string]$bios.SMBIOSBIOSVersion
         Cpu = ([string](Get-CimInstance Win32_Processor | Select-Object -First 1).Name).Trim()
         RamGB = [math]::Round($cs.TotalPhysicalMemory / 1GB, 1)
+        RamFreeGB = [math]::Round($os.FreePhysicalMemory / 1MB, 1); TempMB = Get-Try { Get-TempSize } $null
         Laptop = [bool](Get-CimInstance Win32_Battery)
         Server = [bool]($os.ProductType -ne 1)
         Os = ([string]$os.Caption).Trim(); Release = [string]$cv.DisplayVersion; Build = $build
@@ -236,7 +237,7 @@ function New-AdminFolder([string]$Path) {
     [void][System.IO.Directory]::CreateDirectory($Path, $acl)
 }
 
-function Remove-OldFiles([string[]]$Roots, [datetime]$Limit, [bool]$Simulate) {
+function Remove-OldFiles([string[]]$Roots, [datetime]$Limit, [bool]$Simulate, [datetime]$Until = [datetime]::MaxValue) {
     $link = [System.IO.FileAttributes]::ReparsePoint
     $count = 0; $bytes = [long]0; $kept = 0
     foreach ($root in $Roots) {
@@ -245,6 +246,7 @@ function Remove-OldFiles([string[]]$Roots, [datetime]$Limit, [bool]$Simulate) {
         $stack = New-Object System.Collections.Stack
         $stack.Push($dir)
         while ($stack.Count) {
+            if ($Simulate -and (Get-Date) -gt $Until) { break }
             $d = $stack.Pop()
             try { $entries = @($d.GetFileSystemInfos()) } catch { continue }
             foreach ($e in $entries) {
@@ -261,11 +263,26 @@ function Remove-OldFiles([string[]]$Roots, [datetime]$Limit, [bool]$Simulate) {
     [pscustomobject]@{ Count = $count; Bytes = $bytes; Kept = $kept }
 }
 
+function Get-TempRoots {
+    "$env:SystemRoot\Temp"
+    Get-CimInstance Win32_UserProfile -Filter 'Special=FALSE' | ForEach-Object { Join-Path $_.LocalPath 'AppData\Local\Temp' }
+}
+
+# Taille récupérable, en Mo. Abandonne après 8 secondes plutôt que de ralentir l'inventaire.
+function Get-TempSize {
+    $limit = (Get-Date).AddDays(-7); $end = (Get-Date).AddSeconds(8); $bytes = [long]0
+    foreach ($root in @(Get-TempRoots)) {
+        if ((Get-Date) -gt $end) { return $null }
+        $bytes += (Remove-OldFiles @($root) $limit $true $end).Bytes
+    }
+    if ((Get-Date) -gt $end) { return $null }
+    [math]::Round($bytes / 1MB)
+}
+
 function Clear-TempFiles($A) {
     $days = [math]::Max(1, [int]$A.Days)
     $simulate = [bool]$A.Simulate
-    $roots = @("$env:SystemRoot\Temp")
-    $roots += @(Get-CimInstance Win32_UserProfile -Filter 'Special=FALSE' | ForEach-Object { Join-Path $_.LocalPath 'AppData\Local\Temp' })
+    $roots = @(Get-TempRoots)
     $r = Remove-OldFiles $roots (Get-Date).AddDays(-$days) $simulate
     $size = '{0:N1} Mo' -f ($r.Bytes / 1MB)
     if ($simulate) { "OK|$($r.Count) fichier(s) temporaire(s) de plus de $days jours, $size récupérables. Rien n'a été supprimé." }

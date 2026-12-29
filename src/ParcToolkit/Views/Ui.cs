@@ -8,12 +8,12 @@ namespace ParcToolkit.Views;
 /// <summary>Petits constructeurs d'interface partagés par les pages.</summary>
 public static class Ui
 {
-    public static readonly Brush Soft = new SolidColorBrush(Color.FromRgb(0x5C, 0x5C, 0x5C));
-    public static readonly Brush Line = new SolidColorBrush(Color.FromRgb(0xE0, 0xE0, 0xE0));
+    public static readonly Brush Soft = new SolidColorBrush(Color.FromRgb(0x3A, 0x4B, 0x5E));
+    public static readonly Brush Line = new SolidColorBrush(Color.FromRgb(0xDC, 0xE4, 0xEC));
 
-    public static TextBlock H1(string text) => new() { Text = text, FontSize = 24, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
-    public static TextBlock H2(string text) => new() { Text = text, FontSize = 15.5, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6), TextWrapping = TextWrapping.Wrap };
-    public static TextBlock Small(string text) => new() { Text = text, FontSize = 12.5, Foreground = Soft, TextWrapping = TextWrapping.Wrap };
+    public static TextBlock H1(string text) => new() { Text = text, FontSize = 26, FontWeight = FontWeights.Bold, TextWrapping = TextWrapping.Wrap };
+    public static TextBlock H2(string text) => new() { Text = text, FontSize = 16.5, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6), TextWrapping = TextWrapping.Wrap };
+    public static TextBlock Small(string text) => new() { Text = text, FontSize = 13, Foreground = Soft, TextWrapping = TextWrapping.Wrap };
     public static TextBlock Body(string text) => new() { Text = text, FontSize = 14, TextWrapping = TextWrapping.Wrap };
 
     public static Border Card(UIElement child, Thickness? padding = null, Thickness? margin = null) => new()
@@ -21,7 +21,7 @@ public static class Ui
         Background = Brushes.White,
         BorderBrush = Line,
         BorderThickness = new Thickness(1),
-        CornerRadius = new CornerRadius(8),
+        CornerRadius = new CornerRadius(12),
         Padding = padding ?? new Thickness(16, 14, 16, 14),
         Margin = margin ?? new Thickness(0),
         Child = child,
@@ -39,20 +39,40 @@ public static class Ui
     {
         var (bg, fg) = kind switch
         {
-            "ok" => ("#DFF6DD", "#0E5C0E"),
-            "warn" => ("#FFF4CE", "#6B4300"),
-            "error" => ("#FDE7E9", "#A4262C"),
-            _ => ("#F0F0F0", "#5C5C5C"),
+            "ok" => ("#DDF3E6", "#15603B"),
+            "warn" => ("#FFEBC8", "#7A4900"),
+            "error" => ("#FCE0DD", "#A3231B"),
+            _ => ("#E3EAF1", "#46566A"),
         };
         return new Border
         {
             Background = (Brush)new BrushConverter().ConvertFromString(bg)!,
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(8, 2, 8, 2),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(11, 3, 11, 4),
             Margin = new Thickness(0, 0, 6, 0),
             HorizontalAlignment = HorizontalAlignment.Left,
-            Child = new TextBlock { Text = text, FontSize = 12, Foreground = (Brush)new BrushConverter().ConvertFromString(fg)! },
+            Child = new TextBlock { Text = text, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = (Brush)new BrushConverter().ConvertFromString(fg)! },
         };
+    }
+
+    /// <summary>Bouton qui ouvre un menu.</summary>
+    public static Button MenuButton(string text, Action<ContextMenu> fill, string? style = null)
+    {
+        Button? b = null;
+        b = Button(text + "  ▾", () =>
+        {
+            var m = new ContextMenu { PlacementTarget = b, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+            fill(m);
+            m.IsOpen = true;
+        }, style);
+        return b;
+    }
+
+    public static void Item(this ContextMenu m, string text, Action onClick, string? tip = null)
+    {
+        var i = new MenuItem { Header = new TextBlock { Text = text }, ToolTip = tip };
+        i.Click += (_, _) => onClick();
+        m.Items.Add(i);
     }
 
     public static StackPanel Row(params UIElement[] children)

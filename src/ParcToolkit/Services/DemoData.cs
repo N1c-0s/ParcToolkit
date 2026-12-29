@@ -21,7 +21,7 @@ static class DemoData
         Inventory Inv(string model, bool laptop, string os, string rel, double free, string mac, string ip, string user, int bootDays) => new()
         {
             Date = now.ToString("yyyy-MM-dd HH:mm"), Domain = "exemple.local", Manufacturer = "Fabricant", Model = model, Serial = "DEMO" + mac[^2..], Bios = "1.24",
-            Cpu = "Intel Core i5", RamGB = 15.8, Laptop = laptop, Os = "Microsoft " + os, Release = rel, Build = "26200.1", Installed = "2025-03-11",
+            Cpu = "Intel Core i5", RamGB = 15.8, RamFreeGB = 6, TempMB = free < 20 ? 21504 : 640, Laptop = laptop, Os = "Microsoft " + os, Release = rel, Build = "26200.1", Installed = "2025-03-11",
             LastBoot = now.AddDays(-bootDays).ToString("yyyy-MM-dd HH:mm"), LastUpdate = now.AddDays(-12).ToString("yyyy-MM-dd"), User = user,
             BitLocker = laptop ? "Désactivé" : "Activé", Office = "O365BusinessRetail", OfficeVersion = "16.0.19000.1",
             Antivirus = { new() { Name = "Windows Defender", Active = true, UpToDate = true } },
@@ -37,6 +37,21 @@ static class DemoData
         c.AnyDesk = new() { Id = "123456789", Version = "9.0.0", Running = true };
         c.PendingUpdates = 4; c.UpdatesRead = now.ToString("yyyy-MM-dd HH:mm");
         c.Inventory.RebootPending = true; c.Note = "Double écran. À remplacer en 2027."; c.Checked = true;
+        Poste More(string name, string state, int ip, string user, string ou, bool laptop, double free, int days, string os = "Windows 11 Professionnel", string rel = "25H2")
+        {
+            var p = Add(name, state, "192.0.2." + ip, user.Length > 0 ? @"EXEMPLE\" + user : "", os, ou);
+            p.Inventory = Inv(laptop ? "Portable 5440" : "Bureau 7010", laptop, os, rel, free, $"02:00:5E:00:00:{ip:X2}", p.Ip, p.User, days);
+            if (laptop) p.Inventory.BitLocker = "Activé";
+            return p;
+        }
+        More("PC-ATELIER-05", "Prêt", 45, "r.garnier", "Atelier", false, 181, 6, "Windows 10 Professionnel", "22H2").Inventory!.PhysicalDisks[0].Health = "Warning";
+        More("PC-LABO-07", "WinRM fermé", 47, "n.blanc", "Laboratoire", false, 226, 5).Inventory!.RebootPending = true;
+        More("PC-STOCK-05", "Prêt", 48, "l.morel", "Stock", true, 176, 9).Inventory!.Antivirus[0].UpToDate = false;
+        More("PC-ACCUEIL-03", "WinRM fermé", 23, "j.petit", "Accueil", false, 262, 2);
+        More("PC-COMPTA-02", "WinRM fermé", 32, "p.simon", "Comptabilité", true, 340, 1);
+        More("PC-LABO-03", "Prêt", 43, "e.faure", "Laboratoire", false, 286, 12);
+        More("PC-ATELIER-08", "WinRM fermé", 49, "m.dubois", "Atelier", false, 138, 4, rel: "24H2");
+        Add("PC-FORMATION-02", "Hors ligne", "192.0.2.61", "", "Windows 11 Professionnel", "Salles");
         Add("PC-ATELIER-02", "WinRM fermé", "192.0.2.42", "", "Windows 11 Professionnel", "Atelier").Checked = true;
         Add("PC-DIRECTION-01", "Accès refusé", "192.0.2.11", "", "Windows 11 Professionnel", "Direction");
         Add("PC-REUNION", "Hors ligne", "192.0.2.60", "", "Windows 11 Professionnel", "Salles");

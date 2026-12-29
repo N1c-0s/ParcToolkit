@@ -32,7 +32,7 @@ public sealed class MaintenancePage : UserControl
             var wrap = new WrapPanel();
             foreach (var a in g)
             {
-                var run = Ui.Button("Lancer", async () => await main.RunActionAsync(a, main.Checked), a.Danger ? "Danger" : a.Confirm == null ? null : "Primary");
+                var run = Ui.Button("Lancer", async () => await main.RunActionAsync(a, main.Checked), a.Danger ? "Caution" : a.Confirm == null ? null : "Primary");
                 run.HorizontalAlignment = HorizontalAlignment.Left;
                 System.Windows.Automation.AutomationProperties.SetName(run, "Lancer : " + a.Title);
                 var body = new DockPanel();
@@ -107,11 +107,16 @@ public sealed class SettingsPage : UserControl
         var nm = Field("Chemin de nmap", "Facultatif. Vide : cherché dans Program Files puis dans le PATH.", s.NmapPath);
         var ad = Field("Chemin d'AnyDesk", "Facultatif. Vide : cherché dans Program Files.", s.AnyDeskPath);
         var pc = Field("Community SNMP des imprimantes", "Lecture seule. Vide : « public », la valeur d'usine de la plupart des imprimantes.", main.Store.PrinterCommunity() is "public" ? "" : main.Store.PrinterCommunity());
+        var lockMin = Field("Verrouiller après (minutes sans activité)", "De 1 à 240, ou 0 pour ne jamais verrouiller tout seul. On compte l'activité du clavier et de la souris sur ce PC. Le déverrouillage demande votre code PIN, votre empreinte ou votre mot de passe Windows.", s.LockMinutes.ToString());
+        var lockStart = new CheckBox { Content = "Demander aussi le déverrouillage à l'ouverture de l'application", IsChecked = s.LockAtStart, Margin = new Thickness(0, 8, 0, 0) };
+        root.Children.Add(lockStart);
         var save = Ui.Button("Enregistrer", () =>
         {
+            if (!int.TryParse(lockMin.Text, out var lm) || lm is < 0 or > 240) { MessageBox.Show(main, "Verrouillage : un nombre de minutes entre 0 et 240.", "Parc Toolkit"); return; }
             if (!int.TryParse(thr.Text, out var n) || n is < 1 or > 32) { MessageBox.Show(main, "Postes en même temps : un nombre entre 1 et 32.", "Parc Toolkit"); return; }
             s.Technician = tech.Text.Trim(); s.AdminAddresses = addr.Text.Trim(); s.SearchBase = ou.Text.Trim(); s.Throttle = n; s.PsExecPath = psx.Text.Trim().Trim('"'); s.AnyDeskPath = ad.Text.Trim().Trim('"'); s.NmapPath = nm.Text.Trim().Trim('"');
             s.PrinterCommunity = SavedSwitch.Protect(pc.Text.Trim());
+            s.LockMinutes = lm; s.LockAtStart = lockStart.IsChecked == true;
             main.Store.SaveSettings();
             main.AddLog(LogLevel.Ok, "Réglages enregistrés.");
         }, "Primary");

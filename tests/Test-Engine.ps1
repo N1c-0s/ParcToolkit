@@ -30,6 +30,7 @@ foreach ($remote in $false, $true) {
     $w = if ($remote) { 'WinRM' } else { 'local' }
     $l = Run 'Get-Inventory' @{} $remote
     Check "$w inventaire" $l { $j = Json $l; $j.Os -match 'Windows' -and $j.Disks.Count -ge 1 -and $j.Networks[0].Mac -match ':' -and $j.Software.Count -gt 3 -and $l[-1] -match 'DONE\|OK' }
+    Check "$w inventaire : mémoire libre et fichiers temporaires" $l { $j = Json $l; $j.RamFreeGB -gt 0 -and $j.RamFreeGB -lt $j.RamGB -and ($null -eq $j.TempMB -or $j.TempMB -ge 0) }
     Check "$w Bureau à distance et AnyDesk" $l { $j = Json $l; $j.RemoteDesktop.Port -eq 3389 -and $j.AnyDesk.Id -eq '123456789' -and $j.AnyDesk.Alias -eq 'poste-essai@ad' -and -not ($l -match 'SECRET') }
     $l = Run 'Set-RemoteDesktop' @{ Enable = $true; Addresses = @('192.0.2.50') } $remote
     Check "$w serveur : Bureau à distance non modifié" $l { $l[-1] -match 'DONE\|ERREUR' }

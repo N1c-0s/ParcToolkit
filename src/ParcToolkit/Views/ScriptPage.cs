@@ -41,7 +41,7 @@ public sealed class ScriptPage : UserControl
         var top = Ui.Stack(8, Ui.H1("Scripts"),
             Ui.Small("Le script tourne avec tous les droits sur chaque poste coché, sans fenêtre visible. Ne lancez que ce que vous comprenez, et essayez d'abord sur un seul poste. N'écrivez pas de mot de passe dedans : il serait lisible."), _target,
             new WrapPanel { Children = { Ui.Label("Nom"), _name, Ui.Button("Enregistrer", Save), Ui.Button("Nouveau", () => { _list.SelectedIndex = -1; _name.Text = ""; _code.Text = ""; _name.Focus(); }), Ui.Button("Importer un .ps1", Import), Ui.Button("Supprimer", Delete) } },
-            new WrapPanel { Children = { Ui.Button("Lancer sur les postes cochés", Run, "Danger"), Ui.Label("Durée maximale (minutes)"), _minutes } });
+            new WrapPanel { Children = { Ui.Button("Lancer sur les postes cochés", Run, "Caution"), Ui.Label("Durée maximale (minutes)"), _minutes } });
         top.Margin = new Thickness(0, 0, 0, 10);
         var box = new DockPanel { Background = System.Windows.Media.Brushes.White };
         DockPanel.SetDock(_list, Dock.Left);

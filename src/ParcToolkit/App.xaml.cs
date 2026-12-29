@@ -23,6 +23,14 @@ public partial class App : Application
             if (CaptureDir != null) { System.IO.File.WriteAllText(System.IO.Path.Combine(CaptureDir, "erreur.txt"), x.Exception.ToString()); Shutdown(1); return; }
             MessageBox.Show("Erreur inattendue : " + x.Exception.Message, "Parc Toolkit", MessageBoxButton.OK, MessageBoxImage.Error);
         };
+        // Les fenêtres secondaires reprennent la police et le fond de l'application.
+        EventManager.RegisterClassHandler(typeof(Window), FrameworkElement.LoadedEvent, new RoutedEventHandler((w, _) =>
+        {
+            if (w is not Window x || x is MainWindow) return;
+            x.FontFamily = new System.Windows.Media.FontFamily("Segoe UI Variable Text, Segoe UI");
+            x.Background = System.Windows.Media.Brushes.White;
+            x.Foreground = (System.Windows.Media.Brush)Resources["Ink"];
+        }));
         new MainWindow().Show();
     }
 }

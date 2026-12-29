@@ -5,7 +5,6 @@ using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
-using System.Windows.Markup;
 using Microsoft.Win32;
 using ParcToolkit.Services;
 
@@ -15,74 +14,94 @@ public sealed class ParcPage : UserControl
 {
     readonly MainWindow _main;
     readonly ListCollectionView _view;
-    readonly TextBox _filter = new() { Width = 220, Margin = new Thickness(0, 0, 8, 0) };
-    readonly ComboBox _state = new() { Width = 230, Margin = new Thickness(0, 0, 8, 0) };
+    readonly ComboBox _state = Ui.Named(new ComboBox { Width = 240 }, "Filtrer par état");
     readonly TextBlock _count = Ui.Small("");
+    readonly Grid _strip = new() { Height = 10, Margin = new Thickness(0, 2, 0, 10) };
+    readonly WrapPanel _levels = new();
+    readonly StackPanel _bars = new();
+    readonly Border _selection;
+    readonly TextBlock _selected = new() { FontSize = 14.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 16, 0) };
+    readonly WrapPanel _general;
+    readonly CheckBox _all = Ui.Named(new CheckBox { Margin = new Thickness(0), ToolTip = "Cocher tous les postes affichés" }, "Cocher tous les postes affichés");
+    string _filter = "", _level = "";
+    bool _counting;
+
+    static readonly (string Level, string Label, string Color)[] Levels = { ("err", "à réparer", "#C8372D"), ("warn", "à voir", "#E39A1F"), ("ok", "prêts", "#2B8A5B"), ("none", "à tester", "#6E9CC4"), ("off", "éteints", "#A9B7C6") };
+
+    sealed class ByUrgency : System.Collections.IComparer
+    {
+        public int Compare(object? a, object? b) => a is Poste x && b is Poste y ? x.LevelRank != y.LevelRank ? x.LevelRank - y.LevelRank : string.Compare(x.Name, y.Name, StringComparison.OrdinalIgnoreCase) : 0;
+    }
 
     public ParcPage(MainWindow main)
     {
         _main = main;
         var store = main.Store;
-        _view = new ListCollectionView(store.Postes) { Filter = o => Accept((Poste)o) };
+        _view = new ListCollectionView(store.Postes) { Filter = o => Accept((Poste)o), CustomSort = new ByUrgency() };
         foreach (var s in new[] { "Tous les états", "Prêt", "WinRM fermé", "Ping seulement", "Accès refusé", "Hors ligne", "Inconnu du DNS", "Non testé", "Avec alerte", "Actifs (vus par l'AD, 90 jours)", "Inactifs (plus de 90 jours)", "Même adresse IP", "Bureau à distance activé", "AnyDesk présent" }) _state.Items.Add(s);
         _state.SelectedIndex = 0;
-        System.Windows.Automation.AutomationProperties.SetName(_filter, "Filtrer les postes");
-        System.Windows.Automation.AutomationProperties.SetName(_state, "Filtrer par état");
-        _filter.TextChanged += (_, _) => Refresh();
         _state.SelectionChanged += (_, _) => Refresh();
         Poste.CheckedChanged += Count;
         store.Postes.CollectionChanged += (_, _) => Count();
         main.PosteChanged += _ => Count();
+        main.Finished += Refresh;
 
-        var grid = new DataGrid { ItemsSource = _view, SelectionMode = DataGridSelectionMode.Extended, MinHeight = 160 };
-        System.Windows.Automation.AutomationProperties.SetName(grid, "Postes");
-        grid.Columns.Add(new DataGridTemplateColumn
+        var grid = Ui.Named(new DataGrid { ItemsSource = _view, SelectionMode = DataGridSelectionMode.Extended, MinHeight = 160, RowHeight = 36, RowStyle = (Style)Application.Current.FindResource("PosteRow") }, "Postes");
+        void Cell(object header, string template, double w, double min, string sort = "")
         {
-            Header = "", Width = 38, MinWidth = 38, CanUserResize = false,
-            CellTemplate = (DataTemplate)XamlReader.Parse("<DataTemplate xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\"><CheckBox IsChecked=\"{Binding Checked, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}\" AutomationProperties.Name=\"{Binding Name}\" VerticalAlignment=\"Center\" Margin=\"0\"/></DataTemplate>"),
-        });
-        // Texte trop long : points de suspension et valeur complète au survol.
-        void Col(string h, string path, double w, double min = 80)
-        {
-            var style = new Style(typeof(TextBlock));
-            style.Setters.Add(new Setter(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis));
-            style.Setters.Add(new Setter(ToolTipProperty, new Binding(path) { Mode = BindingMode.OneWay }));
-            grid.Columns.Add(new DataGridTextColumn { Header = h, Binding = new Binding(path) { Mode = BindingMode.OneWay }, Width = new DataGridLength(w, DataGridLengthUnitType.Star), MinWidth = min, ElementStyle = style });
+            grid.Columns.Add(new DataGridTemplateColumn { Header = header, CellTemplate = (DataTemplate)Application.Current.FindResource(template), Width = new DataGridLength(w, DataGridLengthUnitType.Star), MinWidth = min, SortMemberPath = sort, CanUserSort = sort.Length > 0 });
         }
-        Col("Poste", nameof(Poste.Name), 1.2, 130);
-        Col("État", nameof(Poste.State), 0.9, 100);
-        Col("Utilisateur", nameof(Poste.User), 1.2);
-        Col("Adresse IP", nameof(Poste.Ip), 0.9, 100);
-        Col("Système", nameof(Poste.OsText), 1.5);
-        Col("Modèle", nameof(Poste.Model), 1);
-        Col("À surveiller", nameof(Poste.AlertText), 2, 120);
+        grid.Columns.Add(new DataGridTemplateColumn { Header = _all, CellTemplate = (DataTemplate)Application.Current.FindResource("CheckCell"), Width = 40, MinWidth = 40, CanUserResize = false, CanUserSort = false });
+        Cell("Poste", "PosteCell", 1.5, 170, nameof(Poste.Name));
+        Cell("Système", "OsCell", 1.45, 150, nameof(Poste.OsText));
+        var user = Ui.Column("Utilisateur", nameof(Poste.UserShort), 1, 90); grid.Columns.Add(user);
+        grid.Columns.Add(Ui.Column("Adresse IP", nameof(Poste.Ip), 0.9, 100));
+        Cell("Disque C:, libre", "DiskCell", 1.15, 130, nameof(Poste.DiskUsed));
+        Cell("État", "StateCell", 1.7, 190, nameof(Poste.LevelRank));
         grid.MouseDoubleClick += (_, e) => { if (e.OriginalSource is FrameworkElement { DataContext: Poste p }) main.OpenFiche(p); };
         grid.PreviewKeyDown += (_, e) =>
         {
             if (e.Key == System.Windows.Input.Key.Enter && grid.SelectedItem is Poste p) { e.Handled = true; main.OpenFiche(p); }
             if (e.Key == System.Windows.Input.Key.Space && e.OriginalSource is not CheckBox) { e.Handled = true; foreach (var x in grid.SelectedItems.OfType<Poste>().ToList()) x.Checked = !x.Checked; }
         };
+        _all.Click += (_, _) => { var on = _all.IsChecked == true; Many(() => { foreach (var p in _view.Cast<Poste>().ToList()) p.Checked = on; }); };
 
-        var top = Ui.Stack(10,
-            Ui.H1("Parc"),
-            new WrapPanel { Children = {
-                Ui.Button("Charger depuis l'Active Directory", async () => await main.RunAsync("Lecture de l'annuaire", "Get-AdComputers", new[] { "-" }, new { store.Settings.SearchBase }, false)),
-                Ui.Button("Ajouter un poste", Add), Ui.Button("Importer un CSV", Import), Ui.Button("Exporter", Export), Ui.Button("Retirer les cochés", RemoveChecked) } },
-            new WrapPanel { Children = {
-                new TextBlock { Text = "Filtrer", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) }, _filter, _state,
-                Ui.Button("Tout cocher", () => { foreach (var p in _view.Cast<Poste>().ToList()) p.Checked = true; }),
-                Ui.Button("Tout décocher", () => { foreach (var p in store.Postes) p.Checked = false; }) } },
-            new WrapPanel { Children = {
-                Ui.Button("Tester la connexion", async () => await main.TestAsync(main.Checked), "Primary"),
-                Ui.Button("Inventorier", async () => await main.InventoryAsync(main.Checked)),
-                Ui.Button("Maintenance…", () => main.ShowPage("Maintenance")),
-                Ui.Button("Envoyer des fichiers", async () => await main.SendFilesAsync(main.Checked)),
-                Ui.Button("Lire les ID AnyDesk", async () => { if (main.Checked.Count == 0) MessageBox.Show(main, "Cochez au moins un poste.", "Parc Toolkit"); else await main.ReadAnyDeskAsync(main.Checked); }),
-                Ui.Button("Installer AnyDesk", async () => await main.InstallAnyDeskAsync(main.Checked)),
-                Ui.Button("Activer WinRM (PsExec)", async () => await main.WinRmAsync(main.Checked, true)),
-                Ui.Button("Désactiver WinRM", async () => await main.WinRmAsync(main.Checked, false)) } },
-            _count);
-        top.Margin = new Thickness(0, 0, 0, 10);
+        var clear = Ui.Button("Tout décocher", () => Many(() => { foreach (var p in store.Postes) p.Checked = false; }), "Ghost");
+        clear.Margin = new Thickness(0);
+        var bar = new WrapPanel { Children = { _selected,
+            Ui.Button("Inventorier", async () => await main.InventoryAsync(main.Checked), "Primary"),
+            Ui.Button("Tester la connexion", async () => await main.TestAsync(main.Checked)),
+            Ui.Button("Installer AnyDesk", async () => await main.InstallAnyDeskAsync(main.Checked)),
+            Ui.Button("Maintenance", () => main.ShowPage("Maintenance")),
+            Ui.MenuButton("Plus", m =>
+            {
+                m.Item("Envoyer des fichiers…", async () => await main.SendFilesAsync(main.Checked));
+                m.Item("Installer un logiciel…", async () => await main.DeployAsync(main.Checked));
+                m.Item("Lire les identifiants AnyDesk", async () => await main.ReadAnyDeskAsync(main.Checked));
+                m.Items.Add(new Separator());
+                m.Item("Activer WinRM (PsExec)", async () => await main.WinRmAsync(main.Checked, true));
+                m.Item("Désactiver WinRM", async () => await main.WinRmAsync(main.Checked, false));
+                m.Items.Add(new Separator());
+                m.Item("Exporter la liste affichée…", Export);
+                m.Item("Retirer ces fiches de l'application…", RemoveChecked);
+            }) } };
+        var dock = new DockPanel();
+        DockPanel.SetDock(clear, Dock.Right);
+        dock.Children.Add(clear); dock.Children.Add(bar);
+        _selection = new Border { Background = Art.Color("#DCEAF9"), CornerRadius = new CornerRadius(10), Padding = new Thickness(10, 7, 8, 7), Child = dock };
+        _general = new WrapPanel { Margin = new Thickness(0, 7, 0, 7), Children = {
+            Ui.Button("Charger l'Active Directory", async () => await main.RunAsync("Lecture de l'annuaire", "Get-AdComputers", new[] { "-" }, new { store.Settings.SearchBase }, false), store.Postes.Count == 0 ? "Primary" : null),
+            Ui.Button("Ajouter un poste", Add), Ui.Button("Importer un CSV", Import), Ui.Button("Exporter", Export), _count } };
+        _count.VerticalAlignment = VerticalAlignment.Center; _count.Margin = new Thickness(6, 0, 0, 0);
+        _bars.Children.Add(_selection); _bars.Children.Add(_general);
+
+        var line = new DockPanel();
+        DockPanel.SetDock(_state, Dock.Right);
+        line.Children.Add(_state); line.Children.Add(_levels);
+        var top = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
+        var title = Ui.H1("Parc"); title.Margin = new Thickness(0, 1, 0, 14);
+        foreach (var e in new UIElement[] { title, _strip, line, _bars }) top.Children.Add(e);
+        _bars.Margin = new Thickness(0, 10, 0, 0);
         var root = new DockPanel();
         DockPanel.SetDock(top, Dock.Top);
         root.Children.Add(top);
@@ -91,18 +110,50 @@ public sealed class ParcPage : UserControl
         Count();
     }
 
-    public void SetFilter(string q) { _state.SelectedIndex = 0; _filter.Text = q; }
+    /// <summary>Texte de la recherche, en haut de la fenêtre.</summary>
+    public void SetFilter(string q) { q = q.Trim(); if (q == _filter) return; _filter = q; Refresh(); }
 
-    bool Accept(Poste p) => p.Matches(_filter.Text.Trim()) && ((string?)_state.SelectedItem switch { null or "Tous les états" => true, "Avec alerte" => p.AlertCount > 0, "Actifs (vus par l'AD, 90 jours)" => p.DaysSinceLogon <= 90, "Inactifs (plus de 90 jours)" => p.Inactive, "Même adresse IP" => p.SameIp.Length > 0, "Bureau à distance activé" => p.Inventory?.RemoteDesktop?.Enabled == true || p.RdpOpen == true, "AnyDesk présent" => p.AnyDesk != null, var s => p.State == s });
+    bool Accept(Poste p) => p.Matches(_filter) && (_level.Length == 0 || p.Level == _level) && ((string?)_state.SelectedItem switch { null or "Tous les états" => true, "Avec alerte" => p.AlertCount > 0, "Actifs (vus par l'AD, 90 jours)" => p.DaysSinceLogon <= 90, "Inactifs (plus de 90 jours)" => p.Inactive, "Même adresse IP" => p.SameIp.Length > 0, "Bureau à distance activé" => p.Inventory?.RemoteDesktop?.Enabled == true || p.RdpOpen == true, "AnyDesk présent" => p.AnyDesk != null, var s => p.State == s });
 
     void Refresh() { _view.Refresh(); Count(); }
 
+    /// <summary>Coche beaucoup de postes en ne recomptant qu'une fois.</summary>
+    void Many(Action change) { _counting = true; try { change(); } finally { _counting = false; } Count(); }
+
     void Count()
     {
+        if (_counting) return;
         var all = _main.Store.Postes;
-        _count.Text = all.Count == 0
-            ? "Aucun poste. Commencez par charger l'Active Directory, ou ajoutez un poste de test."
-            : $"{all.Count(p => p.Checked)} coché(s) · {_view.Count} affiché(s) sur {all.Count} · {all.Count(p => p.State == "Prêt")} prêt(s) · {all.Count(p => p.AlertCount > 0)} avec alerte. Double-clic : ouvrir la fiche.";
+        var n = all.GroupBy(p => p.Level).ToDictionary(g => g.Key, g => g.Count());
+        _strip.ColumnDefinitions.Clear(); _strip.Children.Clear(); _levels.Children.Clear();
+        foreach (var (level, label, color) in Levels)
+        {
+            var k = n.GetValueOrDefault(level);
+            if (k == 0 && level is "none") continue;
+            if (k > 0)
+            {
+                _strip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(k, GridUnitType.Star), MinWidth = 8 });
+                var seg = new Border { Background = Art.Color(color), CornerRadius = new CornerRadius(5), Margin = new Thickness(0, 0, 3, 0) };
+                Grid.SetColumn(seg, _strip.ColumnDefinitions.Count - 1);
+                _strip.Children.Add(seg);
+            }
+            var text = Ui.Row(new System.Windows.Shapes.Ellipse { Width = 10, Height = 10, Fill = Art.Color(color), VerticalAlignment = VerticalAlignment.Center },
+                new TextBlock { Text = k.ToString(), FontSize = 18, FontWeight = FontWeights.Bold, Margin = new Thickness(8, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center },
+                new TextBlock { Text = label, FontWeight = FontWeights.Normal, FontSize = 14, Foreground = Ui.Soft, VerticalAlignment = VerticalAlignment.Center });
+            var b = Ui.Button("", () => { _level = _level == level ? "" : level; Refresh(); }, "Ghost");
+            b.Content = text; b.Foreground = (System.Windows.Media.Brush)FindResource("Ink"); b.Padding = new Thickness(10, 3, 12, 4); b.Margin = new Thickness(0, 0, 6, 0);
+            b.ToolTip = _level == level ? "Tout afficher" : $"Afficher seulement les postes {label}";
+            if (_level == level) { b.Background = Art.Color("#DCEAF9"); b.BorderBrush = Art.Color("#0B66C3"); }
+            Ui.Named(b, $"{k} {label}");
+            _levels.Children.Add(b);
+        }
+        var on = all.Count(p => p.Checked);
+        _selected.Text = on == 1 ? "1 poste coché" : $"{on} postes cochés";
+        _selection.Visibility = on > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _general.Visibility = on > 0 ? Visibility.Collapsed : Visibility.Visible;
+        _all.IsChecked = _view.Count > 0 && _view.Cast<Poste>().All(p => p.Checked);
+        _count.Text = all.Count == 0 ? "Aucun poste : chargez l'annuaire, ou ajoutez un poste de test."
+            : (_view.Count < all.Count ? $"{_view.Count} affiché(s) sur {all.Count}. " : "") + "Cochez des postes pour agir dessus, double-cliquez pour ouvrir une fiche.";
     }
 
     static bool ValidName(string n) => Regex.IsMatch(n, @"^(?!\d+(\.\d+){3}$)[A-Za-z0-9][A-Za-z0-9.\-]{0,253}$");
