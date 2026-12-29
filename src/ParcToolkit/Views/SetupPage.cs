@@ -176,8 +176,8 @@ public sealed class SetupPage : UserControl
         {
             began.Dispose();
             _running = false; Steps(); Report(true);
-            var bad = _done.Values.Count(l => l.Any(x => x.Status is "ERREUR" or "ARRÊTÉE" or "NON FAIT"));
-            _main.Notify("Préparation", bad == 0 ? $"{_done.Count} PC prêt(s)" : $"{bad} PC à revoir sur {_done.Count}", bad > 0);
+            var again = _done.Values.Count(l => l.Any(x => x.Status is "ERREUR" or "ARRÊTÉE" or "NON FAIT"));
+            _main.Notify("Préparation", again == 0 ? $"{_done.Count} PC prêt(s)" : $"{again} PC à revoir sur {_done.Count}", again > 0);
         }
     }
 
