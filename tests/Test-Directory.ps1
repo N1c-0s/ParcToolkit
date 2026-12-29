@@ -51,7 +51,7 @@ $dn = "CN=Leroy\, Claire,OU=Compta (é),$base"
 foreach ($u in @(@($dn, 'c.leroy', 'Claire Leroy é'), @("CN=Admin,OU=Compta (é),$base", 'adm', 'Admin'))) {
     Add-Entry $u[0] @{ objectClass = 'user'; sAMAccountName = $u[1]; displayName = $u[2]; mail = "$($u[1])@exemple.be"; department = 'Comptabilité' }
     $m = New-Object System.DirectoryServices.Protocols.ModifyRequest $u[0], 'Replace', 'unicodePwd', (& $quoted $first); [void]$ldap.SendRequest($m)
-    $m = New-Object System.DirectoryServices.Protocols.ModifyRequest $u[0], 'Replace', 'msDS-UserAccountDisabled', 'FALSE'; [void]$ldap.SendRequest($m)
+    foreach ($x in @('userAccountControl', '512'), @('msDS-UserAccountDisabled', 'FALSE')) { try { $m = New-Object System.DirectoryServices.Protocols.ModifyRequest $u[0], 'Replace', $x[0], $x[1]; [void]$ldap.SendRequest($m) } catch { Write-Host "      info : $($x[0]) : $($_.Exception.InnerException.Message)" } }
 }
 $m = New-Object System.DirectoryServices.Protocols.ModifyRequest "CN=Admin,OU=Compta (é),$base", 'Replace', 'adminCount', '1'; [void]$ldap.SendRequest($m)
 foreach ($g in 'Accès VPN', 'Compta, écriture') { Add-Entry "CN=$($g -replace ',', '\,'),$base" @{ objectClass = 'group'; member = $dn } }

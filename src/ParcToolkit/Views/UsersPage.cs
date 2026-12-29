@@ -142,6 +142,7 @@ public sealed class UsersPage : UserControl
         var cards = new StackPanel();
         FichePage.AddCard(cards, "Compte", new (string, string?)[] { ("Identifiant", u.Login), ("Courriel", u.Mail), ("Téléphone", u.Phone), ("Fonction", u.Title), ("Service", u.Department), ("Dossier AD", u.Ou), ("Description", u.Description), ("Mot de passe", u.MustChange ? "À changer à la prochaine session" : u.PasswordSet.Length > 0 ? "Changé le " + Dates.Fr(u.PasswordSet) : ""), ("Il expire", expires), ("Connexion", u.LastLogon.Length > 0 ? $"Vers le {u.LastLogonText} (à 14 jours près)" : "Jamais, ou inconnue"), ("Fin du compte", Dates.Fr(u.AccountExpires)) });
         FichePage.AddCard(cards, $"Groupes ({u.Groups.Count})", new (string, string?)[] { ("Membre de", u.Groups.Count > 0 ? string.Join("\n", u.Groups) : "Aucun, sauf le groupe principal") });
+        foreach (FrameworkElement x in cards.Children) { x.Width = double.NaN; x.Margin = new Thickness(0, 0, 0, 12); }
         _detail.Children.Add(cards);
     }
 
@@ -190,7 +191,7 @@ public sealed class PasswordDialog : Window
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Children = { go, new Button { Content = "Annuler", IsCancel = true } } };
         var root = Ui.Stack(11, Ui.H1("Nouveau mot de passe"), Ui.Body($"Pour {u.Name} ({u.Login}). Vérifiez d'abord que c'est bien cette personne qui le demande."),
             Ui.Row(box, copy, other), copied, must, unlock,
-            Ui.Small("Notez-le ou copiez-le maintenant : il ne sera plus affiché, ni écrit dans le journal. L'ancien cesse de marcher tout de suite. Un PC portable hors du réseau garde l'ancien jusqu'à sa prochaine connexion au domaine."), buttons);
+            Ui.Small("Notez-le ou copiez-le maintenant : il ne sera plus affiché, ni écrit dans le journal. Il remplace l'ancien tout de suite. Un PC portable hors du réseau garde l'ancien jusqu'à sa prochaine connexion au domaine."), buttons);
         root.Margin = new Thickness(22);
         Content = root;
     }

@@ -212,7 +212,7 @@ public sealed class SetupPage : UserControl
             foreach (var l in lines)
             {
                 var (text, kind) = l.Status switch { "OK" => ("Fait", "ok"), "ATTENTION" => ("À voir", "warn"), "NON FAIT" => ("Non fait", "neutral"), "ARRÊTÉE" => ("Arrêté", "error"), _ => ("Échec", "error") };
-                var b = Ui.Badge(text, kind); b.Width = 82; b.VerticalAlignment = VerticalAlignment.Top; ((TextBlock)b.Child).TextAlignment = TextAlignment.Center;
+                var b = Ui.Badge(text, kind); b.Width = 82; b.Margin = new Thickness(0, 0, 6, 5); b.VerticalAlignment = VerticalAlignment.Top; ((TextBlock)b.Child).TextAlignment = TextAlignment.Center;
                 card.Children.Add(new DockPanel { Children = { b, new TextBlock { Text = l.Step + (l.Detail.Length > 0 ? " : " + l.Detail : ""), TextWrapping = TextWrapping.Wrap, FontSize = 13.5, Margin = new Thickness(8, 3, 0, 0) } } });
             }
             _report.Children.Add(Ui.Card(card, margin: new Thickness(0, 0, 0, 10)));
