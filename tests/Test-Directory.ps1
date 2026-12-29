@@ -85,10 +85,11 @@ function Test-Login([string]$Password) {
     $c.AuthType = 'Basic'; $c.SessionOptions.ProtocolVersion = 3
     try { $c.Bind((New-Object System.Net.NetworkCredential $dn, $Password)); return $true }
     catch {
-        $e = $_.Exception; while ($e.InnerException -and $e -isnot [System.DirectoryServices.Protocols.LdapException]) { $e = $e.InnerException }
-        $script:why = "code $($e.ErrorCode) : $($e.Message)"
-        if ($e.ErrorCode -notin 8, 49) { throw "Réponse inattendue de l'annuaire, $script:why" }
-        return $e.ErrorCode -eq 8
+        $e = $_.Exception; while ($e.InnerException -and $e -isnot [System.DirectoryServices.Protocols.DirectoryException]) { $e = $e.InnerException }
+        $code = if ($e -is [System.DirectoryServices.Protocols.LdapException]) { $e.ErrorCode } else { [int]$e.Response.ResultCode }
+        $script:why = "code $code : $($e.Message)"
+        if ($code -notin 8, 49) { throw "Réponse inattendue de l'annuaire, $script:why" }
+        return $code -eq 8
     } finally { $c.Dispose() }
 }
 function One($l, $Login = 'p.simon') { (Json $l).Users | Where-Object { $_.Login -eq $Login } }
