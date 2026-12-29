@@ -4,24 +4,26 @@ Application Windows pour gérer un parc de postes du domaine par WinRM, sans age
 
 ![Fiche d'un poste, données fictives](https://raw.githubusercontent.com/N1c-0s/ParcToolkit/captures/03-fiche-pc.png)
 
+![Page Parc, données fictives](https://raw.githubusercontent.com/N1c-0s/ParcToolkit/captures/01-parc.png)
+
 ## Première utilisation
 
 1. Lancer `ParcToolkit.exe` avec un compte administrateur des postes (Maj + clic droit > Exécuter en tant qu'autre utilisateur). Rien à installer.
 2. **Réglages** : vérifier les adresses d'administration. Ce PC doit avoir une adresse fixe.
 3. **Parc** : ajouter un seul poste de test, le cocher, puis « Tester la connexion ».
-4. S'il affiche « WinRM fermé » : « Activer WinRM (PsExec) ». Puis « Inventorier », et double-clic pour ouvrir sa fiche.
-5. Si tout va bien : « Charger depuis l'Active Directory ».
+4. S'il affiche « Prêt, par PsExec », WinRM est fermé : « Plus » > « Activer WinRM (PsExec) ». Puis « Inventorier », et double-clic pour ouvrir sa fiche.
+5. Si tout va bien : « Charger l'Active Directory ».
 
 `ParcToolkit.exe --demo` ouvre l'application avec un parc fictif, sans rien lancer.
 
 L'exécutable n'est pas signé : SmartScreen peut demander « Informations complémentaires » > « Exécuter quand même ».
 
-## Ce que fait la version 0.6
+## Ce que fait la version 0.7
 
 | Page | Contenu |
 |---|---|
 | Recherche | Un poste par nom, utilisateur, IP, MAC ou numéro de série ; sinon un appareil du réseau ou un port de switch |
-| Parc | Active Directory, CSV ou saisie ; état, inventaire, alertes ; actions sur les postes cochés ; export CSV |
+| Parc | Active Directory, CSV ou saisie ; le plus urgent en premier ; état, inventaire, alertes ; actions sur les postes cochés ; export CSV |
 | Relevé du matin | Un bouton : postes allumés (disques, redémarrages, antivirus) et imprimantes, l'encre la plus basse en premier. Rien n'est lu sans clic |
 | Imprimantes | Page d'administration en un clic, encres, compteur, état, en SNMP lecture seule ; ajout par IP ou par le scanner |
 | Fiche | Téléphones, imprimantes et autres appareils : lien, port de switch, emplacement, note. Postes : Système, matériel, disques, réseau, sécurité, switch et port où il est branché, logiciels, services, processus, historique, note |
@@ -30,7 +32,7 @@ L'exécutable n'est pas signé : SmartScreen peut demander « Informations compl
 | Switchs | Ports, VLAN, PoE, appareil branché, ports libres depuis N jours, en SNMP v2c ou v3 lecture seule ; commandes Cisco prêtes à coller |
 | Maintenance | Erreurs 24 h, fichiers temporaires, spouleur, DISM + SFC, DNS, GPO, message, redémarrage |
 | Fiche, onglet Office | Moteur d'OfficeToolkit : diagnostic, réinitialisation d'Outlook, identifiants Microsoft 365, licences, caches Teams et Office, réglages Voltn et WebDAV, réparation, mise à jour, désinstallation complète avec simulation, restauration. Pour l'utilisateur connecté ou un autre. La plupart existent aussi dans Maintenance, sur plusieurs postes |
-| Serveurs | Lecture seule : rôles, disques, services automatiques arrêtés, VM Hyper-V et points de contrôle oubliés, tâches Robocopy (résultat, mode miroir), logiciels de sauvegarde vus, NAS QNAP ou Synology en SNMP (place, disques) |
+| Serveurs | Lecture seule : vue d'ensemble dessinée (hôtes, VM, chemin des copies, NAS), rôles, disques, services automatiques arrêtés, VM Hyper-V et points de contrôle oubliés, tâches Robocopy (résultat, mode miroir), logiciels de sauvegarde vus, NAS QNAP ou Synology en SNMP (place, disques) |
 | Logiciels | Quel poste a quel logiciel et quelle version, ou qui ne l'a pas ; installer un MSI ou un EXE ; désinstaller |
 | Installer AnyDesk | Depuis la fiche ou Parc : installe votre MSI ou EXE sans fenêtre et règle le mot de passe d'accès. S'il est déjà installé, seul le mot de passe change |
 | Scripts | Vos scripts PowerShell, lancés sur les postes cochés |
@@ -41,10 +43,10 @@ L'exécutable n'est pas signé : SmartScreen peut demander « Informations compl
 ### États d'un poste
 
 - **Prêt** : WinRM répond et votre compte est accepté.
-- **WinRM fermé** : le poste est allumé et son port 445 ou 139 est ouvert : PsExec peut activer WinRM.
+- **Prêt, par PsExec** : WinRM fermé, le poste est allumé et son port 445 ou 139 est ouvert : PsExec peut activer WinRM.
 - **Ping seulement** : l'adresse répond, mais rien d'autre. Pare-feu fermé, ou DNS périmé qui désigne un autre appareil. PsExec ne marchera pas : passer par la GPO.
 - **Accès refusé** : WinRM répond, mais la lecture échoue avec ce compte.
-- **Hors ligne** / **Inconnu du DNS**.
+- **Éteint** (« Hors ligne » dans les exports) / **Inconnu du DNS**.
 
 ### Sans WinRM
 
@@ -54,7 +56,8 @@ L'exécutable n'est pas signé : SmartScreen peut demander « Informations compl
 
 ## Sécurité
 
-- Authentification Kerberos avec le compte qui lance l'application. Aucun mot de passe Windows demandé ni enregistré. Les secrets SNMP sont chiffrés avec le compte Windows qui les saisit (DPAPI).
+- Authentification Kerberos avec le compte qui lance l'application. Aucun mot de passe Windows enregistré. Les secrets SNMP sont chiffrés avec le compte Windows qui les saisit (DPAPI).
+- Verrouillage : à l'ouverture, puis après 15 minutes sans clavier ni souris (Réglages). On déverrouille avec Windows Hello (PIN, empreinte, visage) ou le mot de passe Windows de la session, contrôlé par Windows. Trois mots de passe faux ferment l'application. Une action en cours continue. Lancée avec un autre compte (Maj + clic droit), l'application ne redemande rien à l'ouverture. Cela protège un PC laissé ouvert, sans remplacer le verrouillage de Windows (Windows + L).
 - PsExec sert à activer ou désactiver WinRM, et de secours quand WinRM est fermé. Il est téléchargé chez Microsoft après accord, et sa signature est contrôlée avant chaque usage.
 - WinRM activé par l'application n'accepte que les adresses d'administration (pare-feu du poste).
 - Toute action qui modifie un poste montre son effet et la liste des postes, et propose un essai sur un seul poste.
@@ -83,6 +86,7 @@ Configuration ordinateur > Stratégies :
 - `tests/Test-Engine.ps1` : essai réel du moteur, lancé à chaque compilation. **Il programme puis annule un redémarrage et change le pare-feu WinRM : à lancer sur une machine de test seulement.**
 
 - `src/ParcToolkit/Network` : SNMP, lecture des switchs et nmap, repris de ScanTool.
+- `tests/Lock` : déverrouillage par mot de passe, essayé avec un compte local jetable. **Le code PIN et l'empreinte ne peuvent pas être essayés à la compilation.**
 - `tests/Network` : switch **simulé** rejoué en SNMP. Avec un relevé réel : `dotnet run --project tests/Network -- releve-switch.txt`. **La lecture des switchs n'a pas encore été essayée sur du vrai matériel.**
 
 Créer une release : Actions > Build > Run workflow, saisir la version.

@@ -36,8 +36,8 @@ public sealed class SwitchPage : UserControl
         _state.SelectionChanged += (_, _) => Fill();
         main.NetworkChanged += Fill;
         foreach (var c in new[] {
-            Ui.Column("Switch", nameof(SwitchPort.Switch), 1.1, 90), Ui.Column("Port", nameof(SwitchPort.Name), 0.8, 72), Ui.Column("Description", nameof(SwitchPort.Alias), 1.2, 80), Ui.Column("État", nameof(SwitchPort.State), 0.8, 76),
-            Ui.Column("VLAN", nameof(SwitchPort.Vlan), 0.9), Ui.Column("Appareil", nameof(SwitchPort.DeviceText), 1.6, 100), Ui.Column("Type", nameof(SwitchPort.TypeText), 1.2, 80), Ui.Column("MAC", nameof(SwitchPort.MacText), 1.3, 80), Ui.Column("PoE", nameof(SwitchPort.Poe), 1), Ui.Column("Vitesse", nameof(SwitchPort.Speed), 0.6, 56), Ui.Column("Libre depuis", nameof(SwitchPort.FreeText), 0.8) })
+            Ui.Column("Switch", nameof(SwitchPort.Switch), 1.1, 90), Ui.Column("Port", nameof(SwitchPort.Name), 0.8, 72), Ui.Column("Description", nameof(SwitchPort.Alias), 1.1, 80), Ui.Column("État", nameof(SwitchPort.State), 0.8, 92),
+            Ui.Column("VLAN", nameof(SwitchPort.Vlan), 0.9), Ui.Column("Appareil", nameof(SwitchPort.DeviceText), 1.6, 100), Ui.Column("Type", nameof(SwitchPort.TypeText), 1.2, 80), Ui.Column("MAC", nameof(SwitchPort.MacText), 1.3, 80), Ui.Column("PoE", nameof(SwitchPort.Poe), 1), Ui.Column("Vitesse", nameof(SwitchPort.Speed), 0.6, 74), Ui.Column("Libre depuis", nameof(SwitchPort.FreeText), 0.8, 102) })
             _ports.Columns.Add(c);
         _ports.SelectionChanged += (_, _) =>
         {
