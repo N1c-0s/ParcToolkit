@@ -380,9 +380,9 @@ public sealed class FichePage : UserControl
         var main = new Grid();
         main.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.75, GridUnitType.Star) });
         main.ColumnDefinitions.Add(new ColumnDefinition { MinWidth = 270 });
-        var todo = (FrameworkElement)Todo(p); todo.Margin = new Thickness(0, 0, 14, 0);
+        var tasks = (FrameworkElement)Todo(p); tasks.Margin = new Thickness(0, 0, 14, 0);
         var health = Health(p); Grid.SetColumn(health, 1);
-        main.Children.Add(todo); main.Children.Add(health);
+        main.Children.Add(tasks); main.Children.Add(health);
         var plug = (FrameworkElement)Plug(p); plug.Margin = new Thickness(0, 14, 0, 0);
         var more = Ui.H2("Détails"); more.FontSize = 18; more.Margin = new Thickness(2, 20, 0, 10);
         var wrap = new WrapPanel();

@@ -192,7 +192,7 @@ public sealed class ServerPage : UserControl
                     new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = Art.Color(color), Margin = new Thickness(0, 6, 0, 6) },
                     new TextBlock { Text = (c.LastRun.Length > 0 ? c.LastRun : "jamais lancée") + (c.Mirror ? ", mode miroir : efface aussi" : ""), FontSize = 13, Foreground = Ui.Soft, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap } } };
                 var end = End(Art.NasSmall, to.Success ? to.Groups[1].Value : "Destination non reconnue");
-                Grid.SetColumn(mid, 1); Grid.SetColumn(end, 2);
+                System.Windows.Controls.Grid.SetColumn(mid, 1); System.Windows.Controls.Grid.SetColumn(end, 2);
                 g.Children.Add(End(Art.Folder, p.Name)); g.Children.Add(mid); g.Children.Add(end);
                 body.Children.Add(g);
             }
