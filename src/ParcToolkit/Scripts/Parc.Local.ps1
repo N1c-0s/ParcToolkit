@@ -248,7 +248,7 @@ function Connect-Directory($A) {
     $base = [string]$A.Base
     if (-not $base) {
         $r = $c.SendRequest((New-Search '' '(objectClass=*)' 'Base' 'defaultNamingContext'))
-        $base = [string](Get-EntryValues $r.Entries[0] 'defaultNamingContext')
+        $base = "$(Get-EntryValues $r.Entries[0] 'defaultNamingContext')"
         if (-not $base) { throw 'Le contrôleur de domaine n''a pas donné le nom de l''annuaire.' }
     }
     [pscustomobject]@{ Ldap = $c; Base = $base }
@@ -258,7 +258,7 @@ $UserAttributes = @('sAMAccountName', 'displayName', 'cn', 'mail', 'telephoneNum
     'pwdLastSet', 'lastLogonTimestamp', 'accountExpires', 'memberOf', 'adminCount', 'msDS-UserPasswordExpiryTimeComputed', 'whenCreated')
 
 function ConvertTo-User($Entry) {
-    $get = { param($n) [string](Get-EntryValues $Entry $n | Select-Object -First 1) }
+    $get = { param($n) "$(Get-EntryValues $Entry $n | Select-Object -First 1)" }
     # 0 et le maximum d'un entier 64 bits veulent dire « jamais » dans l'annuaire.
     $day = { param($n, $f) $v = 0L; if ([long]::TryParse((& $get $n), [ref]$v) -and $v -gt 0 -and $v -lt 2650467743999999999) { [DateTime]::FromFileTime($v).ToString($f) } else { '' } }
     $uac = 0; [void][int]::TryParse((& $get 'userAccountControl'), [ref]$uac)
