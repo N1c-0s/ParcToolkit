@@ -18,7 +18,7 @@ Application Windows pour gérer un parc de postes du domaine par WinRM, sans age
 
 L'exécutable n'est pas signé : SmartScreen peut demander « Informations complémentaires » > « Exécuter quand même ».
 
-## Ce que fait la version 0.8
+## Ce que fait la version 0.8.1
 
 | Page | Contenu |
 |---|---|
@@ -42,6 +42,15 @@ L'exécutable n'est pas signé : SmartScreen peut demander « Informations compl
 | Windows Update | Chercher et installer, depuis la fiche ou sur plusieurs postes. Ni nouvelle version de Windows, ni redémarrage automatique |
 | Rapport | Page HTML à imprimer, avec ou sans les noms d'utilisateurs |
 | Journal | Chaque action, poste par poste, avec le technicien ; export CSV |
+
+### Pendant une action
+
+- La liste du parc montre chaque poste : en attente, en cours avec le temps écoulé, puis fait, à voir ou échec. La barre du bas compte les postes réellement finis ; l'icône de la barre des tâches suit, en rouge s'il y a un échec.
+- La fiche dit où on en est : essai de WinRM, passage par PsExec, signal de réveil envoyé.
+- « Refaire sur les échecs » relance la même action sur les seuls postes en échec.
+- Une notification Windows prévient à la fin d'une action que vous avez lancée, si l'application est derrière une autre fenêtre. Réglages permet de la couper. Aucune alerte automatique.
+- Les animations s'arrêtent si elles sont désactivées dans Windows ; le texte reste.
+- Clic droit sur un poste : les actions courantes, sur ce poste ou sur la sélection.
 
 ### États d'un poste
 
@@ -98,6 +107,7 @@ Configuration ordinateur > Stratégies :
 - `src/ParcToolkit/Network` : SNMP, lecture des switchs et nmap, repris de ScanTool.
 - `tests/Test-Directory.ps1` : utilisateurs, essayés sur un service d'annuaire Microsoft jetable (AD LDS). **Installe un rôle Windows et change la stratégie de verrouillage : machine de test seulement.** Pas encore essayé sur un vrai contrôleur de domaine.
 - `tests/Lock` : déverrouillage par mot de passe, essayé avec un compte local jetable. **Le code PIN et l'empreinte ne peuvent pas être essayés à la compilation.**
+- `ParcToolkit.exe --essai resultat.txt` : parc fictif mais vraies actions, pour vérifier l'enchaînement attente, en cours, résultat, arrêt et « Refaire ». À lancer sur une machine de test, pas sur un poste du parc.
 - `tests/Network` : switch **simulé** rejoué en SNMP. Avec un relevé réel : `dotnet run --project tests/Network -- releve-switch.txt`. **La lecture des switchs n'a pas encore été essayée sur du vrai matériel.**
 
 Créer une release : Actions > Build > Run workflow, saisir la version.

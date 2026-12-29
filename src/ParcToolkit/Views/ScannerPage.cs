@@ -22,7 +22,7 @@ public sealed class ScannerPage : UserControl
     readonly MainWindow _main;
     readonly ComboBox _profile = Ui.Named(new ComboBox { Width = 420, MaxDropDownHeight = 420 }, "Type de scan");
     readonly ComboBox _target = Ui.Named(new ComboBox { Width = 210, IsEditable = true, Margin = new Thickness(0, 0, 8, 0) }, "Cible");
-    readonly TextBox _args = Ui.Named(new TextBox { MinHeight = 32, FontFamily = new("Cascadia Mono, Consolas"), FontSize = 12.5 }, "Options nmap");
+    readonly TextBox _args = Ui.Named(new TextBox { MinHeight = 32, VerticalContentAlignment = VerticalAlignment.Center, FontFamily = new("Cascadia Mono, Consolas"), FontSize = 12.5 }, "Options nmap");
     readonly TextBlock _help = Ui.Small("");
     readonly TextBox _filter = Ui.Named(new TextBox { Width = 180, Margin = new Thickness(0, 0, 8, 0) }, "Filtrer les appareils");
     readonly ComboBox _type = Ui.Named(new ComboBox { Width = 180, Margin = new Thickness(0, 0, 8, 0) }, "Type d'appareil");

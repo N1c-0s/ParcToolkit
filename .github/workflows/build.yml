@@ -41,11 +41,9 @@ jobs:
           -p:DebugType=none -p:Version=${{ steps.ver.outputs.version }} -o publish
       - name: Essayer le moteur (local et WinRM)
         shell: powershell
-        if: false
         run: ./tests/Test-Engine.ps1
       - name: Essayer les utilisateurs (annuaire Microsoft jetable)
         shell: powershell
-        if: false
         run: ./tests/Test-Directory.ps1
       - name: Essayer le déverrouillage par mot de passe Windows (compte local jetable)
         shell: pwsh
