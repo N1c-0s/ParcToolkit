@@ -243,6 +243,7 @@ public partial class MainWindow : Window
         if (App.Demo) { AddLog(LogLevel.Info, $"Démonstration : « {title} » n'est pas lancé."); return false; }
         if (_cts != null) { MessageBox.Show(this, "Une action est déjà en cours.", "Parc Toolkit"); return false; }
         if (computers.Count == 0) { MessageBox.Show(this, "Cochez au moins un poste dans la page Parc.", "Parc Toolkit"); return false; }
+        Results.Clear();
         var complete = false;
         var psexec = "";
         if (engine is not ("Get-AdComputers" or "Test-Poste" or "Enable-WinRm" or "Disable-WinRm") && computers.Count(c => Store.Find(c)?.State == "WinRM fermé") is > 0 and var closed)
@@ -261,7 +262,6 @@ public partial class MainWindow : Window
             }
         }
         _via.Clear();
-        Results.Clear();
         _cts = new CancellationTokenSource();
         Busy(true);
         var done = 0;
