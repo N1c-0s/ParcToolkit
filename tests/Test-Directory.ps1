@@ -26,10 +26,12 @@ InstallType=Unique
 InstanceName=PTK
 LocalLDAPPortToListenOn=50389
 LocalSSLPortToListenOn=50636
-NewApplicationPartitionToCreate=$base
+NewApplicationPartitionToCreate="$base"
+ShowOrHideProgressGUI=Hide
 "@
-$p = Start-Process "$env:SystemRoot\ADAM\adaminstall.exe" "/answer:$answer" -Wait -PassThru
+$p = Start-Process "$env:SystemRoot\ADAM\adaminstall.exe" "/quiet /answer:$answer" -Wait -PassThru
 Write-Host "      info : annuaire jetable, code $($p.ExitCode), service $((Get-Service ADAM_PTK -ErrorAction SilentlyContinue).Status)"
+if ($p.ExitCode) { Get-ChildItem "$env:SystemRoot\debug\adam*.log" | ForEach-Object { Write-Host "      info : $($_.Name)"; Get-Content $_.FullName -Tail 25 | ForEach-Object { Write-Host "      info : $_" } } }
 # Schéma complet d'un Active Directory, pour avoir les mêmes attributs que dans un domaine
 $ldif = Get-ChildItem "$env:SystemRoot\ADAM" -Filter 'MS-AdamSchemaW2K8.LDF'
 $o = & "$env:SystemRoot\System32\ldifde.exe" -i -k -s localhost:50389 -c 'CN=Configuration,DC=X' '#ConfigurationNamingContext' -j $env:TEMP -f $ldif.FullName 2>&1
