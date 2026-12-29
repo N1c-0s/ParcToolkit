@@ -58,6 +58,16 @@ $first = 'Ess@i-' + [guid]::NewGuid().ToString('N').Substring(0, 10); $new = 'Mo
 # Une instance AD LDS n'annonce pas sa partition ; un contrôleur de domaine le fait toujours.
 $ntds = [string]$root.Attributes['dsservicename'][0]
 [void]$ldap.SendRequest((New-Object System.DirectoryServices.Protocols.ModifyRequest $ntds, 'Replace', 'msDS-DefaultNamingContext', $base))
+# Ouvertures simples acceptées sur cette instance jetable seulement : elles servent à vérifier les mots de passe
+$svc = "CN=Directory Service,CN=Windows NT,CN=Services,$([string]$root.Attributes['configurationnamingcontext'][0])"
+$q = New-Object System.DirectoryServices.Protocols.SearchRequest; $q.DistinguishedName = $svc; $q.Filter = '(objectClass=*)'; $q.Scope = 'Base'; [void]$q.Attributes.Add('msDS-Other-Settings')
+$set = @($ldap.SendRequest($q).Entries[0].Attributes['msds-other-settings'].GetValues([string]) | Where-Object { $_ -notlike 'RequireSecureSimpleBind=*' }) + 'RequireSecureSimpleBind=0'
+$m = New-Object System.DirectoryServices.Protocols.DirectoryAttributeModification; $m.Name = 'msDS-Other-Settings'; $m.Operation = 'Replace'; $set | ForEach-Object { [void]$m.Add([string]$_) }
+$r = New-Object System.DirectoryServices.Protocols.ModifyRequest; $r.DistinguishedName = $svc; [void]$r.Modifications.Add($m); [void]$ldap.SendRequest($r)
+Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\ADAM_PTK\Parameters -Name LDAPServerIntegrity -Value 1 -Type DWord
+$ldap.Dispose(); Restart-Service ADAM_PTK -Force; Start-Sleep -Seconds 5
+$ldap = New-Object System.DirectoryServices.Protocols.LdapConnection 'localhost:50389'
+$ldap.AuthType = 'Negotiate'; $ldap.SessionOptions.ProtocolVersion = 3; $ldap.SessionOptions.Signing = $true; $ldap.SessionOptions.Sealing = $true; $ldap.Bind()
 $quoted = { param($t) , [Text.Encoding]::Unicode.GetBytes("`"$t`"") }
 Add-Entry "OU=Compta (é),$base" @{ objectClass = 'organizationalUnit' }
 Add-Entry "OU=Atelier,$base" @{ objectClass = 'organizationalUnit' }
