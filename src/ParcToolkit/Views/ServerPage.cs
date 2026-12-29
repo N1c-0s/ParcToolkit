@@ -190,7 +190,7 @@ public sealed class ServerPage : UserControl
                 var mid = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 6, 0), Children = {
                     new TextBlock { Text = $"{c.Name} : {(c.Enabled ? c.ResultText : "désactivée")}", FontWeight = FontWeights.SemiBold, Foreground = Art.Color(ink), TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap },
                     new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = Art.Color(color), Margin = new Thickness(0, 6, 0, 6) },
-                    new TextBlock { Text = (c.LastRun.Length > 0 ? c.LastRun : "jamais lancée") + (c.Mirror ? ", mode miroir : efface aussi" : ""), FontSize = 13, Foreground = Ui.Soft, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap } } };
+                    new TextBlock { Text = (c.LastRun.Length > 0 ? "Le " + Dates.Fr(c.LastRun) : "Jamais lancée") + (c.Mirror ? ", mode miroir : efface aussi" : ""), FontSize = 13, Foreground = Ui.Soft, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap } } };
                 var end = End(Art.NasSmall, to.Success ? to.Groups[1].Value : "Destination non reconnue");
                 System.Windows.Controls.Grid.SetColumn(mid, 1); System.Windows.Controls.Grid.SetColumn(end, 2);
                 g.Children.Add(End(Art.Folder, p.Name)); g.Children.Add(mid); g.Children.Add(end);

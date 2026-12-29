@@ -93,6 +93,25 @@ public static class Ui
         return p;
     }
 
+    /// <summary>Le titre (premier élément) reste en haut, à gauche de la recherche ; seul le reste défile.</summary>
+    public static DockPanel Titled(StackPanel root)
+    {
+        var title = (FrameworkElement)root.Children[0];
+        root.Children.RemoveAt(0);
+        title.Margin = new Thickness(0, 0, 0, 12);
+        title.MinHeight = 38;
+        DockPanel.SetDock(title, Dock.Top);
+        return new DockPanel { Children = { title, Scroll(root) } };
+    }
+
+    /// <summary>Fond blanc d'une capture de fenêtre.</summary>
+    public static System.Windows.Media.DrawingVisual Flat(System.Windows.Media.Imaging.RenderTargetBitmap b)
+    {
+        var v = new System.Windows.Media.DrawingVisual();
+        using (var c = v.RenderOpen()) c.DrawRectangle(System.Windows.Media.Brushes.White, null, new Rect(0, 0, b.PixelWidth, b.PixelHeight));
+        return v;
+    }
+
     public static ScrollViewer Scroll(UIElement child) => new()
     {
         Content = child,

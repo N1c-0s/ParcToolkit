@@ -45,7 +45,7 @@ public sealed class MaintenancePage : UserControl
             }
             root.Children.Add(wrap);
         }
-        Content = Ui.Scroll(root);
+        Content = Ui.Titled(root);
     }
 }
 
@@ -100,6 +100,9 @@ public sealed class SettingsPage : UserControl
             return box;
         }
         var tech = Field("Technicien", "Nom inscrit au journal.", s.Technician);
+        var lockMin = Field("Verrouillage", "Verrouiller après ce nombre de minutes sans clavier ni souris sur ce PC, de 1 à 240 ; 0 pour ne jamais verrouiller tout seul. On déverrouille avec le code PIN, l'empreinte ou le mot de passe Windows.", s.LockMinutes.ToString());
+        var lockStart = new CheckBox { Content = "Demander aussi à l'ouverture de l'application", IsChecked = s.LockAtStart, Margin = new Thickness(0, 6, 0, 0) };
+        ((StackPanel)lockMin.Parent).Children.Add(lockStart);
         var addr = Field("Adresses d'administration", "Seules ces adresses pourront joindre WinRM sur les postes activés par PsExec (IP ou réseau, ex. 192.168.1.50, 192.168.10.0/24). Donnez une adresse FIXE à ce PC : si elle change, les postes ne répondront plus. Vide : pas de restriction.", s.AdminAddresses ?? "");
         var ou = Field("Limiter à une OU", "Facultatif. Exemple : OU=Postes,DC=entreprise,DC=local", s.SearchBase);
         var thr = Field("Postes traités en même temps", "De 1 à 32.", s.Throttle.ToString());
@@ -107,9 +110,6 @@ public sealed class SettingsPage : UserControl
         var nm = Field("Chemin de nmap", "Facultatif. Vide : cherché dans Program Files puis dans le PATH.", s.NmapPath);
         var ad = Field("Chemin d'AnyDesk", "Facultatif. Vide : cherché dans Program Files.", s.AnyDeskPath);
         var pc = Field("Community SNMP des imprimantes", "Lecture seule. Vide : « public », la valeur d'usine de la plupart des imprimantes.", main.Store.PrinterCommunity() is "public" ? "" : main.Store.PrinterCommunity());
-        var lockMin = Field("Verrouiller après (minutes sans activité)", "De 1 à 240, ou 0 pour ne jamais verrouiller tout seul. On compte l'activité du clavier et de la souris sur ce PC. Le déverrouillage demande votre code PIN, votre empreinte ou votre mot de passe Windows.", s.LockMinutes.ToString());
-        var lockStart = new CheckBox { Content = "Demander aussi le déverrouillage à l'ouverture de l'application", IsChecked = s.LockAtStart, Margin = new Thickness(0, 8, 0, 0) };
-        root.Children.Add(lockStart);
         var save = Ui.Button("Enregistrer", () =>
         {
             if (!int.TryParse(lockMin.Text, out var lm) || lm is < 0 or > 240) { MessageBox.Show(main, "Verrouillage : un nombre de minutes entre 0 et 240.", "Parc Toolkit"); return; }
@@ -124,6 +124,6 @@ public sealed class SettingsPage : UserControl
         save.Margin = new Thickness(0, 14, 0, 14);
         root.Children.Add(save);
         root.Children.Add(Ui.Small("Fiches, réglages et journal : " + Store.Dir));
-        Content = Ui.Scroll(root);
+        Content = Ui.Titled(root);
     }
 }

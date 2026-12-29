@@ -17,7 +17,7 @@ public sealed record SendOptions(List<string> Files, FileTarget Target, string F
 public sealed class SendDialog : Window
 {
     readonly List<string> _files = new();
-    readonly ListBox _list = Ui.Named(new ListBox { MinHeight = 60, MaxHeight = 130, FontSize = 13 }, "Fichiers à envoyer");
+    readonly ListBox _list = Ui.Named(new ListBox { Style = (Style)Application.Current.FindResource("PlainList"), MinHeight = 60, MaxHeight = 130, FontSize = 13 }, "Fichiers à envoyer");
     readonly TextBlock _size = Ui.Small("");
     readonly IReadOnlyList<Poste> _postes;
     SendOptions? _result;
@@ -88,6 +88,7 @@ public sealed class SendDialog : Window
         d.UpdateLayout();
         var c = (FrameworkElement)d.Content;
         var b = new RenderTargetBitmap((int)c.ActualWidth + 44, (int)c.ActualHeight + 44, 96, 96, PixelFormats.Pbgra32);
+        b.Render(Ui.Flat(b));
         b.Render(c);
         d.Close();
         var enc = new PngBitmapEncoder();

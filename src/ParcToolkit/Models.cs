@@ -34,7 +34,7 @@ public sealed class VmInfo
     public int Checkpoints { get; set; }
     public string OldestCheckpoint { get; set; } = "";
     [JsonIgnore] public string StateText => State switch { "Running" => "En marche", "Off" => "Arrêtée", "Saved" => "En pause, enregistrée", "Paused" => "En pause", _ => State };
-    [JsonIgnore] public string CheckpointText => Checkpoints == 0 ? "" : $"{Checkpoints}, le plus ancien du {OldestCheckpoint}";
+    [JsonIgnore] public string CheckpointText => Checkpoints == 0 ? "" : $"{Checkpoints}, le plus ancien du {Dates.Fr(OldestCheckpoint)}";
     [JsonIgnore] public bool OldCheckpoint => DateTime.TryParse(OldestCheckpoint, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) && (DateTime.Now - d).TotalDays > 7;
 }
 
@@ -55,6 +55,12 @@ public sealed class CopyTask
     [JsonIgnore] public string ResultText => Running ? "En cours" : LastRun.Length == 0 ? "Jamais lancée" : Failed ? $"ÉCHEC (code {(Result > 0xFFFF ? "0x" + Result.ToString("X") : Result)})" : Script.Length > 0 && Result <= 7 ? $"Terminée (code {Result} du script)" : Result == 0 ? "Rien de nouveau à copier" : Result <= 7 ? $"Copie faite (code {Result})" : "Terminée";
     [JsonIgnore] public string ModeText => Mirror ? "Miroir : efface aussi" : "Copie";
     [JsonIgnore] public string LineText => string.Join("  |  ", Lines);
+}
+
+public static class Dates
+{
+    /// <summary>« 2026-08-08 01:23 », tel qu'enregistré, devient « 08/08/2026 01:23 ». Le reste est rendu tel quel.</summary>
+    public static string Fr(string s) => DateTime.TryParseExact(s, new[] { "yyyy-MM-dd HH:mm", "yyyy-MM-dd" }, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d.ToString(s.Length > 10 ? "dd/MM/yyyy HH:mm" : "dd/MM/yyyy", CultureInfo.InvariantCulture) : s;
 }
 
 /// <summary>État d'un serveur, lu à la demande.</summary>
@@ -87,10 +93,10 @@ public sealed class ServerInfo
         foreach (var c in Copies)
         {
             if (!c.Enabled) l.Add(new("warn", $"Copie « {c.Name} » désactivée", Short: "Copie désactivée"));
-            else if (c.Failed) l.Add(new("error", $"Copie « {c.Name} » en échec le {c.LastRun}", Short: "Copie en échec"));
+            else if (c.Failed) l.Add(new("error", $"Copie « {c.Name} » en échec le {Dates.Fr(c.LastRun)}", Short: "Copie en échec"));
             else if (DateTime.TryParse(c.LastRun, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) && (DateTime.Now - d).TotalDays > 8) l.Add(new("warn", $"Copie « {c.Name} » pas lancée depuis {(int)(DateTime.Now - d).TotalDays} jours", Short: "Copie en retard"));
         }
-        foreach (var v in Vms.Where(v => v.OldCheckpoint)) l.Add(new("warn", $"VM {v.Name} : point de contrôle du {v.OldestCheckpoint}", Short: "Point de contrôle"));
+        foreach (var v in Vms.Where(v => v.OldCheckpoint)) l.Add(new("warn", $"VM {v.Name} : point de contrôle du {Dates.Fr(v.OldestCheckpoint)}", Short: "Point de contrôle"));
         if (StoppedServices.Count > 0) l.Add(new("warn", $"{StoppedServices.Count} service(s) automatique(s) arrêté(s) : {string.Join(", ", StoppedServices.Take(3))}{(StoppedServices.Count > 3 ? "…" : "")}", Short: "Service arrêté"));
         if (RebootPending) l.Add(new("warn", "Redémarrage en attente", Short: "À redémarrer"));
         return l.OrderBy(a => a.Kind == "error" ? 0 : 1).ToList();

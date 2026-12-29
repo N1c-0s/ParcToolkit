@@ -23,7 +23,7 @@ public sealed class ScriptPage : UserControl
 
     readonly MainWindow _main;
     readonly Dictionary<string, string> _scripts = new(StringComparer.OrdinalIgnoreCase);
-    readonly ListBox _list = Ui.Named(new ListBox { Width = 250, BorderThickness = new Thickness(0, 0, 1, 0), BorderBrush = Ui.Line, FontSize = 13.5 }, "Scripts");
+    readonly ListBox _list = Ui.Named(new ListBox { Style = (Style)Application.Current.FindResource("PlainList"), Width = 250, Margin = new Thickness(0, 0, 8, 0), FontSize = 13.5 }, "Scripts");
     readonly TextBox _name = Ui.Named(new TextBox { Width = 300, Margin = new Thickness(0, 0, 8, 0) }, "Nom du script");
     readonly TextBox _code = Ui.Named(new TextBox { AcceptsReturn = true, AcceptsTab = true, FontFamily = new("Cascadia Mono, Consolas"), FontSize = 13, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, TextWrapping = TextWrapping.NoWrap }, "Code PowerShell");
     readonly TextBox _minutes = Ui.Named(new TextBox { Text = "10", Width = 50, Margin = new Thickness(0, 0, 8, 0) }, "Durée maximale en minutes");

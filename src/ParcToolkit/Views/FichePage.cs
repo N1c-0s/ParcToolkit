@@ -64,7 +64,7 @@ public sealed class FichePage : UserControl
         var (stateKind, stateText) = p.State switch { "Prêt" => ("ok", "En ligne"), "WinRM fermé" => ("ok", "En ligne, par PsExec"), "Hors ligne" => ("neutral", "Éteint"), "Accès refusé" => ("warn", p.State), var x => ("neutral", x) };
         var name = Ui.H1(p.Name); name.Margin = new Thickness(0, 0, 14, 0); name.VerticalAlignment = VerticalAlignment.Center;
         var state = Ui.Badge(stateText, stateKind); state.VerticalAlignment = VerticalAlignment.Center;
-        if (p.Tested.Length > 0) state.ToolTip = "Testé le " + p.Tested;
+        if (p.Tested.Length > 0) state.ToolTip = "Testé le " + Dates.Fr(p.Tested);
         var i = p.Inventory;
         var facts = string.Join(", ", new[] { i == null ? "" : $"{i.Manufacturer} {i.Model}".Trim(), i?.Serial.Length > 0 ? "n° de série " + i.Serial : "" }.Where(x => x.Length > 0));
         var os = new Border { Background = p.OsColor, CornerRadius = new CornerRadius(6), Padding = new Thickness(9, 2, 9, 3), Margin = new Thickness(0, 0, 10, 0), Child = new TextBlock { Text = p.OsText.Length > 0 ? p.OsText : "Système inconnu", Foreground = System.Windows.Media.Brushes.White, FontSize = 12.5, FontWeight = FontWeights.Bold } };
@@ -105,7 +105,7 @@ public sealed class FichePage : UserControl
         var pic = new Border { Width = 134, Height = 96, CornerRadius = new CornerRadius(12), Background = Art.Color("#E1EEFB"), Margin = new Thickness(0, 0, 22, 0), Child = Art.Picture(Art.Big(p), 112, 80) };
         DockPanel.SetDock(pic, Dock.Left); DockPanel.SetDock(actions, Dock.Right);
         head.Children.Add(pic); head.Children.Add(actions); head.Children.Add(identity);
-        actions.MaxWidth = 520;
+        actions.MaxWidth = 570;
         var card = new Border { Background = System.Windows.Media.Brushes.White, CornerRadius = new CornerRadius(12, 12, 0, 0), Padding = new Thickness(20, 16, 14, 12), Child = head };
 
         var tabs = new TabControl { Style = (Style)Application.Current.FindResource("FicheTabs") };
@@ -285,7 +285,7 @@ public sealed class FichePage : UserControl
             var (button, style, act) = offer;
             l.Add((a.Kind, a.Text, a.Detail, button, style, act));
         }
-        if (p.PendingUpdates > 0) l.Add(("warn", $"{p.PendingUpdates} mise(s) à jour Windows", $"Recherche du {p.UpdatesRead}.", "Voir", "", () => { _tab = 5; Build(); }));
+        if (p.PendingUpdates > 0) l.Add(("warn", $"{p.PendingUpdates} mise(s) à jour Windows", $"Recherche du {Dates.Fr(p.UpdatesRead)}.", "Voir", "", () => { _tab = 5; Build(); }));
 
         var root = new StackPanel();
         var h = Ui.H2(l.Count > 0 ? $"À faire ({l.Count})" : "À faire"); h.FontSize = 18; h.Margin = new Thickness(0, 0, 0, 10);
@@ -411,7 +411,7 @@ public sealed class FichePage : UserControl
         ad.Children.Add(adb);
         if (i != null)
         {
-            Card("Windows", ("Système", i.Os), ("Version", $"{i.Release} (build {i.Build})"), ("Installé le", i.Installed), ("Démarré le", i.LastBoot), ("Mise à jour", i.LastUpdate), ("En attente", p.PendingUpdates is { } todo ? $"{todo} mise(s) à jour, vu le {p.UpdatesRead}" : ""), ("Office", i.OfficeVersion.Length > 0 ? $"{i.Office} {i.OfficeVersion}" : ""));
+            Card("Windows", ("Système", i.Os), ("Version", $"{i.Release} (build {i.Build})"), ("Installé le", Dates.Fr(i.Installed)), ("Démarré le", Dates.Fr(i.LastBoot)), ("Mise à jour", i.LastUpdate), ("En attente", p.PendingUpdates is { } todo ? $"{todo} mise(s) à jour, vu le {Dates.Fr(p.UpdatesRead)}" : ""), ("Office", i.OfficeVersion.Length > 0 ? $"{i.Office} {i.OfficeVersion}" : ""));
             Card("Matériel", ("Modèle", $"{i.Manufacturer} {i.Model}"), ("N° de série", i.Serial), ("BIOS", i.Bios), ("Processeur", i.Cpu), ("Mémoire", $"{i.RamGB:0.#} Go"), ("Type", i.Server ? "Serveur" : i.Laptop ? "Portable" : "Fixe"));
             Card("Disques", i.Disks.Select(d => (d.Letter, (string?)$"{d.FreeGB:0.#} Go libres sur {d.SizeGB:0.#} Go")).Concat(i.PhysicalDisks.Select(d => (d.Media.Length > 0 ? d.Media : "Disque", (string?)$"{d.Name} : {(d.Health == "Healthy" ? "sain" : d.Health)}"))).ToArray());
             foreach (var n in i.Networks) Card("Réseau", ("Carte", n.Name), ("MAC", n.Mac), ("IP", n.Ip), ("Passerelle", n.Gateway), ("DHCP", n.Dhcp ? "Oui" : "Non, adresse fixe"));
@@ -498,7 +498,7 @@ public sealed class FichePage : UserControl
                 Ui.Button("Chercher", async () => await Search(), "Primary"),
                 Ui.Button("Installer la ligne choisie", async () => { if (sel() is { } u) await Install(new[] { u.Id }, u.Kb.Length > 0 ? u.Kb : "la mise à jour choisie"); else MessageBox.Show(_main, "Choisissez une mise à jour dans la liste.", "Parc Toolkit"); }),
                 Ui.Button("Tout installer", async () => await Install(Array.Empty<string>(), "toutes les mises à jour")),
-                Ui.Label(p.PendingUpdates == null ? "Jamais cherché" : $"{p.PendingUpdates} en attente au {p.UpdatesRead}") };
+                Ui.Label(p.PendingUpdates == null ? "Jamais cherché" : $"{p.PendingUpdates} en attente au {Dates.Fr(p.UpdatesRead)}") };
         });
 
     UIElement History(Poste p) => Table(_main.Store.Journal.Where(j => j.Computer.Equals(p.Name, StringComparison.OrdinalIgnoreCase)).ToList(), j => j.Action + " " + j.Details,

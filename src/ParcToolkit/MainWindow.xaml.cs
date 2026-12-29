@@ -43,7 +43,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         var v = Assembly.GetExecutingAssembly().GetName().Version;
         Logo.Source = Art.Logo;
-        VersionText.Text = $"Version {v?.ToString(3)}" + (App.Demo ? " · démonstration" : "");
+        VersionText.Text = $"Version {v?.ToString(3)}" + (App.Demo ? " · démo" : "");
         AccountText.Text = App.Demo ? @"EXEMPLE\admin.demo" : SessionLock.Account;
         AccountText.ToolTip = "Compte utilisé : " + AccountText.Text;
         LockButton.Content = NavLabel("Verrouiller");

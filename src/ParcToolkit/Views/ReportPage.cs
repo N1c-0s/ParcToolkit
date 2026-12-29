@@ -42,6 +42,6 @@ public sealed class ReportPage : UserControl
                 Ui.Small("Décochez si le rapport sort du service informatique : le service (OU) est montré à la place.")), margin: new Thickness(0, 8, 0, 0)),
             make);
         make.Margin = new Thickness(0, 14, 0, 0);
-        Content = Ui.Scroll(root);
+        Content = Ui.Titled(root);
     }
 }

@@ -102,6 +102,7 @@ public sealed class AnyDeskDialog : Window
         d.UpdateLayout();
         var c = (FrameworkElement)d.Content;
         var b = new RenderTargetBitmap((int)c.ActualWidth + 44, (int)c.ActualHeight + 44, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        b.Render(Ui.Flat(b));
         b.Render(c);
         d.Close();
         var enc = new PngBitmapEncoder();

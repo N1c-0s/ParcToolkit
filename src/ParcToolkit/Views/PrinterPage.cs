@@ -25,11 +25,11 @@ public sealed class PrinterPage : UserControl
         g.Columns.Add(Ui.Column("Imprimante", nameof(NetDevice.Label), 1.1, 100));
         g.Columns.Add(Ui.LinkColumn("Page web", nameof(NetDevice.Ip), 0.8, 90));
         g.Columns.Add(new DataGridTemplateColumn { Header = "Encres restantes", CellTemplate = Ui.InkTemplate, Width = 376, MinWidth = 376 });
-        g.Columns.Add(Ui.Column("Compteur", nameof(NetDevice.PagesText), 0.7, 72));
-        g.Columns.Add(Ui.Column("État", nameof(NetDevice.PrinterState), 1.1, 80));
-        g.Columns.Add(Ui.Column("Emplacement", nameof(NetDevice.PlaceText), 1, 70));
+        g.Columns.Add(Ui.Column("Compteur", nameof(NetDevice.PagesText), 0.7, 88));
+        g.Columns.Add(Ui.Column("État", nameof(NetDevice.PrinterState), 0.9, 80));
+        g.Columns.Add(Ui.Column("Emplacement", nameof(NetDevice.PlaceText), 1, 95));
         g.Columns.Add(Ui.Column("Modèle", nameof(NetDevice.ModelText), 1.2, 70));
-        g.Columns.Add(Ui.Column("Relevé", nameof(NetDevice.PrinterRead), 0.8, 60));
+        g.Columns.Add(Ui.Column("Relevé", nameof(NetDevice.PrinterRead), 0.8, 96));
         Ui.OnLink<NetDevice>(g, async d => await main.OpenWebAsync(d));
         g.MouseDoubleClick += (_, e) => { if (e.OriginalSource is FrameworkElement { DataContext: NetDevice d }) main.OpenDevice(d); };
         return g;

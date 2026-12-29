@@ -19,7 +19,7 @@ public sealed class ConfirmDialog : Window
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         ShowInTaskbar = false;
 
-        var list = new ListBox { ItemsSource = computers, MaxHeight = 180, FontSize = 13.5 };
+        var list = new ListBox { Style = (Style)Application.Current.FindResource("PlainList"), ItemsSource = computers, MaxHeight = 180, FontSize = 13.5 };
         System.Windows.Automation.AutomationProperties.SetName(list, "Postes concernés");
         var root = Ui.Stack(12, Ui.H1(title), Ui.Body(effect), Ui.H2(computers.Count == 1 ? "Poste concerné" : $"{computers.Count} postes concernés"), list);
         root.Margin = new Thickness(22);
