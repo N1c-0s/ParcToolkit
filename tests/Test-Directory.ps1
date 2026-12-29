@@ -65,16 +65,6 @@ $first = 'Ess@i-' + [guid]::NewGuid().ToString('N').Substring(0, 10); $new = 'Mo
 # Une instance AD LDS n'annonce pas sa partition ; un contrôleur de domaine le fait toujours.
 $ntds = [string]$root.Attributes['dsservicename'][0]
 [void]$ldap.SendRequest((New-Object System.DirectoryServices.Protocols.ModifyRequest $ntds, 'Replace', 'msDS-DefaultNamingContext', $base))
-# Ouvertures simples acceptées sur cette instance jetable seulement : elles servent à vérifier les mots de passe
-$svc = "CN=Directory Service,CN=Windows NT,CN=Services,$([string]$root.Attributes['configurationnamingcontext'][0])"
-$q = New-Object System.DirectoryServices.Protocols.SearchRequest; $q.DistinguishedName = $svc; $q.Filter = '(objectClass=*)'; $q.Scope = 'Base'; [void]$q.Attributes.Add('msDS-Other-Settings')
-$set = @($ldap.SendRequest($q).Entries[0].Attributes['msds-other-settings'].GetValues([string]) | Where-Object { $_ -notlike 'RequireSecureSimpleBind=*' }) + 'RequireSecureSimpleBind=0'
-$m = New-Object System.DirectoryServices.Protocols.DirectoryAttributeModification; $m.Name = 'msDS-Other-Settings'; $m.Operation = 'Replace'; $set | ForEach-Object { [void]$m.Add([string]$_) }
-$r = New-Object System.DirectoryServices.Protocols.ModifyRequest; $r.DistinguishedName = $svc; [void]$r.Modifications.Add($m); [void]$ldap.SendRequest($r)
-Set-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$service\Parameters" -Name LDAPServerIntegrity -Value 1 -Type DWord
-$ldap.Dispose(); Restart-Service $service -Force; Start-Sleep -Seconds 5
-$ldap = New-Object System.DirectoryServices.Protocols.LdapConnection 'localhost:50389'
-$ldap.AuthType = 'Negotiate'; $ldap.SessionOptions.ProtocolVersion = 3; $ldap.SessionOptions.Signing = $true; $ldap.SessionOptions.Sealing = $true; $ldap.Bind()
 $quoted = { param($t) , [Text.Encoding]::Unicode.GetBytes("`"$t`"") }
 Add-Entry "OU=Compta (é),$base" @{ objectClass = 'organizationalUnit' }
 Add-Entry "OU=Atelier,$base" @{ objectClass = 'organizationalUnit' }
@@ -89,10 +79,17 @@ $m = New-Object System.DirectoryServices.Protocols.ModifyRequest "CN=Admin,OU=Co
 foreach ($g in 'Accès VPN', 'Compta, écriture') { Add-Entry "CN=$($g -replace ',', '\,'),OU=Compta (é),$base" @{ objectClass = 'group'; member = $odd } }
 1..620 | ForEach-Object { Add-Entry "CN=Test $_,OU=Compta (é),$base" @{ objectClass = 'user'; sAMAccountName = "test$_"; displayName = "Test $_" } }
 
+# L'annuaire contrôle le mot de passe avant de réclamer une connexion chiffrée : bon mot de passe = code 8 (ou succès), mauvais ou compte verrouillé = code 49.
 function Test-Login([string]$Password) {
     $c = New-Object System.DirectoryServices.Protocols.LdapConnection 'localhost:50389'
     $c.AuthType = 'Basic'; $c.SessionOptions.ProtocolVersion = 3
-    try { $c.Bind((New-Object System.Net.NetworkCredential $dn, $Password)); return $true } catch { $script:why = "$($_.Exception.InnerException.Message) $($_.Exception.InnerException.ServerErrorMessage)"; return $false } finally { $c.Dispose() }
+    try { $c.Bind((New-Object System.Net.NetworkCredential $dn, $Password)); return $true }
+    catch {
+        $e = $_.Exception; while ($e.InnerException -and $e -isnot [System.DirectoryServices.Protocols.LdapException]) { $e = $e.InnerException }
+        $script:why = "code $($e.ErrorCode) : $($e.Message)"
+        if ($e.ErrorCode -notin 8, 49) { throw "Réponse inattendue de l'annuaire, $script:why" }
+        return $e.ErrorCode -eq 8
+    } finally { $c.Dispose() }
 }
 function One($l, $Login = 'p.simon') { (Json $l).Users | Where-Object { $_.Login -eq $Login } }
 
@@ -102,7 +99,7 @@ Check 'annuaire : tous les utilisateurs, au-delà d''une page de 500' $l { (Json
 $x = (Run2 'Get-AdUsers'); Check 'annuaire : base trouvée toute seule' $x { (Json $x).Users.Count -eq 623 }
 $u = One $l 'c.leroy'
 Check 'annuaire : nom, service, dossier et groupes avec accents et virgules' ($u | Out-String) { $u.Name -eq 'Claire Leroy é' -and $u.Department -eq 'Comptabilité' -and $u.Ou -eq 'Compta (é)' -and $u.Groups.Count -eq 2 -and $u.Groups -contains 'Compta, écriture' -and $u.Groups -contains 'Accès VPN' -and -not $u.Locked -and $u.Title -eq '' -and $null -ne $u.Title -and $u.PasswordSet -eq (Get-Date).ToString('yyyy-MM-dd') }
-$ok = Test-Login $first; Check 'ouverture avec le mot de passe de départ' $script:why { $ok }
+$ok = Test-Login $first; Check 'mot de passe de départ accepté, un autre refusé' $script:why { $ok -and -not (Test-Login 'mauvais') }
 
 [void](net accounts /lockoutthreshold:3 /lockoutduration:30 /lockoutwindow:30)
 Restart-Service $service -Force; Start-Sleep -Seconds 5
