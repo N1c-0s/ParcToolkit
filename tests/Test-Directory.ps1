@@ -54,8 +54,8 @@ foreach ($u in @(@($dn, 'c.leroy', 'Claire Leroy é'), @("CN=Admin,OU=Compta (é
     foreach ($x in @('userAccountControl', '512'), @('msDS-UserAccountDisabled', 'FALSE')) { try { $m = New-Object System.DirectoryServices.Protocols.ModifyRequest $u[0], 'Replace', $x[0], $x[1]; [void]$ldap.SendRequest($m) } catch { Write-Host "      info : $($x[0]) : $($_.Exception.InnerException.Message)" } }
 }
 $m = New-Object System.DirectoryServices.Protocols.ModifyRequest "CN=Admin,OU=Compta (é),$base", 'Replace', 'adminCount', '1'; [void]$ldap.SendRequest($m)
-foreach ($g in 'Accès VPN', 'Compta, écriture') { Add-Entry "CN=$($g -replace ',', '\,'),$base" @{ objectClass = 'group'; member = $dn } }
-1..620 | ForEach-Object { Add-Entry "CN=Test $_,$base" @{ objectClass = 'user'; sAMAccountName = "test$_"; displayName = "Test $_" } }
+foreach ($g in 'Accès VPN', 'Compta, écriture') { Add-Entry "CN=$($g -replace ',', '\,'),OU=Compta (é),$base" @{ objectClass = 'group'; member = $dn } }
+1..620 | ForEach-Object { Add-Entry "CN=Test $_,OU=Compta (é),$base" @{ objectClass = 'user'; sAMAccountName = "test$_"; displayName = "Test $_" } }
 
 function Test-Login([string]$Password) {
     $c = New-Object System.DirectoryServices.Protocols.LdapConnection 'localhost:50389'
