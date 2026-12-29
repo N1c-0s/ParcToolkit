@@ -21,18 +21,25 @@ function Protect-Text([string]$t) { [Convert]::ToBase64String([System.Security.C
 $base = 'O=Essai'
 [void](Install-WindowsFeature ADLDS -IncludeManagementTools)
 $answer = Join-Path $env:TEMP 'ptk-lds.txt'
-Set-Content $answer @"
+# L'installation échoue parfois sans raison sur les machines de compilation : trois essais.
+foreach ($name in 'PTK', 'PTK2', 'PTK3') {
+    $service = "ADAM_$name"
+    Set-Content $answer @"
 [ADAMInstall]
 InstallType=Unique
-InstanceName=PTK
+InstanceName=$name
 LocalLDAPPortToListenOn=50389
 LocalSSLPortToListenOn=50636
 NewApplicationPartitionToCreate="$base"
 ShowOrHideProgressGUI=Hide
 "@
-$p = Start-Process "$env:SystemRoot\ADAM\adaminstall.exe" "/quiet /answer:$answer" -Wait -PassThru
-Write-Host "      info : annuaire jetable, code $($p.ExitCode), service $((Get-Service ADAM_PTK -ErrorAction SilentlyContinue).Status)"
-if ($p.ExitCode) { Get-ChildItem "$env:SystemRoot\debug\adam*.log" | ForEach-Object { Write-Host "      info : $($_.Name)"; Get-Content $_.FullName -Tail 25 | ForEach-Object { Write-Host "      info : $_" } } }
+    $p = Start-Process "$env:SystemRoot\ADAM\adaminstall.exe" "/quiet /answer:$answer" -Wait -PassThru
+    Write-Host "      info : annuaire jetable, code $($p.ExitCode), service $((Get-Service $service -ErrorAction SilentlyContinue).Status)"
+    if ($p.ExitCode -eq 0) { break }
+    Get-WinEvent -LogName "ADAM ($name)" -MaxEvents 4 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "      info : $(($_.Message -replace '\s+', ' '))" }
+    Start-Sleep -Seconds 20
+}
+if ($p.ExitCode) { Write-Host 'ECHEC installation de l''annuaire jetable'; exit 1 }
 # Classe « user » de Microsoft pour AD LDS : elle peut ouvrir une session et se verrouiller comme dans un domaine
 $o = & "$env:SystemRoot\System32\ldifde.exe" -i -k -s localhost:50389 -c 'CN=Configuration,DC=X' '#ConfigurationNamingContext' -j $env:TEMP -f "$env:SystemRoot\ADAM\MS-User.LDF" 2>&1
 Write-Host "      info : schéma, code $LASTEXITCODE"
@@ -64,8 +71,8 @@ $q = New-Object System.DirectoryServices.Protocols.SearchRequest; $q.Distinguish
 $set = @($ldap.SendRequest($q).Entries[0].Attributes['msds-other-settings'].GetValues([string]) | Where-Object { $_ -notlike 'RequireSecureSimpleBind=*' }) + 'RequireSecureSimpleBind=0'
 $m = New-Object System.DirectoryServices.Protocols.DirectoryAttributeModification; $m.Name = 'msDS-Other-Settings'; $m.Operation = 'Replace'; $set | ForEach-Object { [void]$m.Add([string]$_) }
 $r = New-Object System.DirectoryServices.Protocols.ModifyRequest; $r.DistinguishedName = $svc; [void]$r.Modifications.Add($m); [void]$ldap.SendRequest($r)
-Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\ADAM_PTK\Parameters -Name LDAPServerIntegrity -Value 1 -Type DWord
-$ldap.Dispose(); Restart-Service ADAM_PTK -Force; Start-Sleep -Seconds 5
+Set-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$service\Parameters" -Name LDAPServerIntegrity -Value 1 -Type DWord
+$ldap.Dispose(); Restart-Service $service -Force; Start-Sleep -Seconds 5
 $ldap = New-Object System.DirectoryServices.Protocols.LdapConnection 'localhost:50389'
 $ldap.AuthType = 'Negotiate'; $ldap.SessionOptions.ProtocolVersion = 3; $ldap.SessionOptions.Signing = $true; $ldap.SessionOptions.Sealing = $true; $ldap.Bind()
 $quoted = { param($t) , [Text.Encoding]::Unicode.GetBytes("`"$t`"") }
@@ -98,7 +105,7 @@ Check 'annuaire : nom, service, dossier et groupes avec accents et virgules' ($u
 $ok = Test-Login $first; Check 'ouverture avec le mot de passe de départ' $script:why { $ok }
 
 [void](net accounts /lockoutthreshold:3 /lockoutduration:30 /lockoutwindow:30)
-Restart-Service ADAM_PTK -Force; Start-Sleep -Seconds 5
+Restart-Service $service -Force; Start-Sleep -Seconds 5
 1..5 | ForEach-Object { [void](Test-Login 'mauvais') }
 $l = Run 'Get-AdUsers'; $u = One $l
 Check 'compte verrouillé après des erreurs, vu dans la liste' ($u | Out-String) { $u.Locked -and $u.LockedAt -and -not (Test-Login $first) }
